@@ -1,0 +1,3 @@
+export const APP_NAME: string = 'Eva'
+export const DEFAULT_AVATAR_TEXT: string = 'E'
+

@@ -1,0 +1,33 @@
+import { ref } from 'vue'
+import { EN_US_MESSAGES } from '@/common/i18n/en-US.uts'
+import { ZH_CN_MESSAGES } from '@/common/i18n/zh-CN.uts'
+
+export type AppLocale = 'zh-CN' | 'en-US'
+
+export const DEFAULT_LOCALE: AppLocale = 'zh-CN'
+export const LOCALE_STORAGE_KEY: string = 'eva_uni_locale'
+export const localeVersion = ref<number>(0)
+
+export function getLocale(): AppLocale {
+	const saved = uni.getStorageSync(LOCALE_STORAGE_KEY) as string
+	return saved == 'en-US' ? 'en-US' : DEFAULT_LOCALE
+}
+
+export function setLocale(locale: AppLocale): void {
+	uni.setStorageSync(LOCALE_STORAGE_KEY, locale)
+	localeVersion.value = localeVersion.value + 1
+}
+
+function readMessage(messages: UTSJSONObject, key: string): string {
+	const value = messages[key]
+	return value == null ? '' : value.toString()
+}
+
+export function translate(key: string): string {
+	const currentMessages = getLocale() == 'en-US' ? EN_US_MESSAGES : ZH_CN_MESSAGES
+	const currentValue = readMessage(currentMessages, key)
+	if (currentValue.length > 0) { return currentValue }
+	const fallbackValue = readMessage(ZH_CN_MESSAGES, key)
+	return fallbackValue.length > 0 ? fallbackValue : key
+}
+

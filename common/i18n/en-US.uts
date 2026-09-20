@@ -1,0 +1,26 @@
+export const EN_US_MESSAGES: UTSJSONObject = {
+	'app.name': 'Eva',
+	'common.requestSuccess': 'Request successful',
+	'common.requestFailed': 'Request failed',
+	'common.networkError': 'Network error',
+	'common.apiNotConfigured': 'Configure the API base URL first',
+	'login.title': 'Welcome back',
+	'login.subtitle': 'Sign in to continue',
+	'login.account': 'Account',
+	'login.password': 'Password',
+	'login.accountPlaceholder': 'Enter your account',
+	'login.passwordPlaceholder': 'Enter your password',
+	'login.submit': 'Sign in',
+	'login.accountRequired': 'Enter your account',
+	'login.passwordRequired': 'Enter your password',
+	'login.invalidCredential': 'Invalid login credentials',
+	'home.tab': 'Home',
+	'home.welcome': 'Welcome',
+	'home.description': 'Welcome to the application',
+	'profile.tab': 'Profile',
+	'profile.title': 'Profile',
+	'profile.name': 'Name',
+	'profile.account': 'Account',
+	'profile.logout': 'Sign out'
+}
+

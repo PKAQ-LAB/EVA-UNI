@@ -1,0 +1,10 @@
+// 按目标项目环境填写，不在脚手架中保存真实服务地址或凭据。
+export const API_BASE_URL: string = ''
+export const REQUEST_TIMEOUT: number = 15000
+export const API_TENANT_ENABLED: boolean = false
+export const API_TENANT_ID: string = ''
+
+export const API_PATH_LOGIN: string = '/api/auth/login'
+export const API_PATH_LOGOUT: string = '/api/auth/logout'
+export const API_PATH_CURRENT_USER: string = '/api/auth/current-user'
+

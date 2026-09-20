@@ -1,0 +1,26 @@
+export const ZH_CN_MESSAGES: UTSJSONObject = {
+	'app.name': 'Eva',
+	'common.requestSuccess': '请求成功',
+	'common.requestFailed': '请求失败',
+	'common.networkError': '网络异常',
+	'common.apiNotConfigured': '请先配置接口地址',
+	'login.title': '欢迎登录',
+	'login.subtitle': '登录后继续使用应用',
+	'login.account': '账号',
+	'login.password': '密码',
+	'login.accountPlaceholder': '请输入账号',
+	'login.passwordPlaceholder': '请输入密码',
+	'login.submit': '登录',
+	'login.accountRequired': '请输入账号',
+	'login.passwordRequired': '请输入密码',
+	'login.invalidCredential': '登录凭据无效',
+	'home.tab': '首页',
+	'home.welcome': 'Welcome',
+	'home.description': '欢迎使用',
+	'profile.tab': '我的',
+	'profile.title': '我的',
+	'profile.name': '姓名',
+	'profile.account': '账号',
+	'profile.logout': '退出登录'
+}
+

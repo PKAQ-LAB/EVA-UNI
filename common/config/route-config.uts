@@ -1,0 +1,4 @@
+export const ROUTE_LOGIN: string = '/pages/login/login'
+export const ROUTE_HOME: string = '/pages/home/home'
+export const ROUTE_PROFILE: string = '/pages/profile/profile'
+
