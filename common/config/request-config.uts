@@ -3,8 +3,9 @@ export const API_BASE_URL: string = ''
 export const REQUEST_TIMEOUT: number = 15000
 export const API_TENANT_ENABLED: boolean = false
 export const API_TENANT_ID: string = ''
+export const API_SUCCESS_CODE: number = 0
+export const API_UNAUTHORIZED_CODE: number = 401
 
 export const API_PATH_LOGIN: string = '/api/auth/login'
 export const API_PATH_LOGOUT: string = '/api/auth/logout'
 export const API_PATH_CURRENT_USER: string = '/api/auth/current-user'
-

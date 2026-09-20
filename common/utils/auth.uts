@@ -1,0 +1,56 @@
+import { DEFAULT_AVATAR_TEXT } from '@/common/config/app-config.uts'
+import { ROUTE_LOGIN } from '@/common/config/route-config.uts'
+
+export const AUTH_TOKEN_KEY: string = 'eva_uni_auth_token'
+export const AUTH_ACCOUNT_KEY: string = 'eva_uni_auth_account'
+export const AUTH_NAME_KEY: string = 'eva_uni_auth_name'
+export const AUTH_AVATAR_KEY: string = 'eva_uni_auth_avatar'
+
+export function getAuthToken(): string { return uni.getStorageSync(AUTH_TOKEN_KEY) as string }
+export function getAuthAccount(): string { return uni.getStorageSync(AUTH_ACCOUNT_KEY) as string }
+export function getAuthAvatar(): string { return uni.getStorageSync(AUTH_AVATAR_KEY) as string }
+
+export function getAuthName(): string {
+	const name = uni.getStorageSync(AUTH_NAME_KEY) as string
+	return name.length > 0 ? name : getAuthAccount()
+}
+
+export function getAvatarText(): string {
+	const name = getAuthName()
+	return name.length > 0 ? name.substring(0, 1) : DEFAULT_AVATAR_TEXT
+}
+
+export function isLoggedIn(): boolean {
+	return getAuthToken().length > 0 && getAuthAccount().length > 0
+}
+
+export function saveAuthUser(token: string, account: string, name: string, avatar: string): boolean {
+	if (token.length == 0 || account.length == 0) {
+		clearAuthUser()
+		return false
+	}
+	uni.setStorageSync(AUTH_TOKEN_KEY, token)
+	uni.setStorageSync(AUTH_ACCOUNT_KEY, account)
+	uni.setStorageSync(AUTH_NAME_KEY, name)
+	uni.setStorageSync(AUTH_AVATAR_KEY, avatar)
+	return isLoggedIn()
+}
+
+export function updateAuthProfile(name: string, avatar: string): void {
+	uni.setStorageSync(AUTH_NAME_KEY, name)
+	uni.setStorageSync(AUTH_AVATAR_KEY, avatar)
+}
+
+export function clearAuthUser(): void {
+	uni.removeStorageSync(AUTH_TOKEN_KEY)
+	uni.removeStorageSync(AUTH_ACCOUNT_KEY)
+	uni.removeStorageSync(AUTH_NAME_KEY)
+	uni.removeStorageSync(AUTH_AVATAR_KEY)
+}
+
+export function requireLogin(): boolean {
+	if (isLoggedIn()) { return true }
+	uni.reLaunch({ url: ROUTE_LOGIN })
+	return false
+}
+

@@ -1,4 +1,61 @@
 <template>
-	<view class="page-root"></view>
+	<view class="page-shell">
+		<scroll-view class="page">
+			<view class="profile-card">
+				<rice-avatar v-if="avatar.length > 0" :src="avatar" size="72px"></rice-avatar>
+				<rice-avatar v-else :text="avatarText" size="72px" bg-color="#e7efff" color="#2563eb" font-size="26px"></rice-avatar>
+				<text class="person-name">{{ name }}</text>
+				<view class="info-row"><text class="info-label">{{ nameLabel }}</text><text class="info-value">{{ name }}</text></view>
+				<view class="divider"></view>
+				<view class="info-row"><text class="info-label">{{ accountLabel }}</text><text class="info-value">{{ account }}</text></view>
+				<view class="logout-wrap"><rice-button :text="logoutText" type="error" plain width="100%" @click="logout"></rice-button></view>
+			</view>
+		</scroll-view>
+		<app-tabbar active="profile"></app-tabbar>
+	</view>
 </template>
 
+<script setup>
+	import { API_PATH_LOGOUT } from '@/common/config/request-config.uts'
+	import { ROUTE_LOGIN } from '@/common/config/route-config.uts'
+	import { localeVersion, translate } from '@/common/i18n/index.uts'
+	import { clearAuthUser, getAuthAccount, getAuthAvatar, getAuthName, getAvatarText, requireLogin } from '@/common/utils/auth.uts'
+	import { request } from '@/common/utils/request.uts'
+
+	const name = ref<string>('')
+	const account = ref<string>('')
+	const avatar = ref<string>('')
+	const avatarText = ref<string>('')
+	const nameLabel = computed<string>(() => { localeVersion.value; return translate('profile.name') })
+	const accountLabel = computed<string>(() => { localeVersion.value; return translate('profile.account') })
+	const logoutText = computed<string>(() => { localeVersion.value; return translate('profile.logout') })
+
+	onShow(() => {
+		if (!requireLogin()) { return }
+		name.value = getAuthName()
+		account.value = getAuthAccount()
+		avatar.value = getAuthAvatar()
+		avatarText.value = getAvatarText()
+	})
+
+	function finishLogout(): void {
+		clearAuthUser()
+		uni.reLaunch({ url: ROUTE_LOGIN })
+	}
+
+	function logout(): void {
+		request({ url: API_PATH_LOGOUT, method: 'POST', data: {} as UTSJSONObject }).then(() => { finishLogout() })
+	}
+</script>
+
+<style>
+	.page-shell { flex: 1; position: relative; background-color: #f5f7fa; }
+	.page { flex: 1; padding-bottom: 68px; }
+	.profile-card { margin: 24px 16px; padding: 30px 18px 22px 18px; border-radius: 18px; background-color: #ffffff; align-items: center; box-shadow: 0 8px 24px rgba(16, 24, 40, 0.06); }
+	.person-name { margin-top: 12px; margin-bottom: 24px; font-size: 20px; font-weight: 700; color: #172033; }
+	.info-row { width: 100%; min-height: 50px; flex-direction: row; align-items: center; justify-content: space-between; }
+	.info-label { font-size: 13px; color: #667085; }
+	.info-value { font-size: 13px; color: #202939; }
+	.divider { width: 100%; height: 1px; background-color: #eef0f3; }
+	.logout-wrap { width: 100%; margin-top: 24px; }
+</style>

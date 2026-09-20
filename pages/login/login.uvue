@@ -1,4 +1,98 @@
 <template>
-	<view class="page-root"></view>
+	<scroll-view class="page">
+		<view class="login-card">
+			<view class="brand-mark"><text class="brand-letter">{{ brandLetter }}</text></view>
+			<text class="login-title">{{ titleText }}</text>
+			<text class="login-subtitle">{{ subtitleText }}</text>
+			<text class="field-label">{{ accountLabel }}</text>
+			<rice-input v-model="account" :placeholder="accountPlaceholder" border="none" prefix-icon="user" clearable height="50px" :custom-style="inputStyle"></rice-input>
+			<text class="field-label password-label">{{ passwordLabel }}</text>
+			<rice-input v-model="password" type="password" :placeholder="passwordPlaceholder" border="none" prefix-icon="lock" show-password show-password-trigger="always" height="50px" :custom-style="inputStyle"></rice-input>
+			<view class="submit-wrap"><rice-button :text="submitText" type="primary" width="100%" height="48px" :loading="submitting" @click="login"></rice-button></view>
+		</view>
+	</scroll-view>
 </template>
 
+<script setup>
+	import { DEFAULT_AVATAR_TEXT } from '@/common/config/app-config.uts'
+	import { API_PATH_CURRENT_USER, API_PATH_LOGIN } from '@/common/config/request-config.uts'
+	import { ROUTE_HOME } from '@/common/config/route-config.uts'
+	import { localeVersion, translate } from '@/common/i18n/index.uts'
+	import { isLoggedIn, saveAuthUser, updateAuthProfile } from '@/common/utils/auth.uts'
+	import { request } from '@/common/utils/request.uts'
+
+	const account = ref<string>('')
+	const password = ref<string>('')
+	const submitting = ref<boolean>(false)
+	const brandLetter = ref<string>(DEFAULT_AVATAR_TEXT)
+	const inputStyle = { backgroundColor: '#f4f6f8', borderRadius: '12px', paddingLeft: '14px', paddingRight: '14px' } as UTSJSONObject
+	const titleText = computed<string>(() => { localeVersion.value; return translate('login.title') })
+	const subtitleText = computed<string>(() => { localeVersion.value; return translate('login.subtitle') })
+	const accountLabel = computed<string>(() => { localeVersion.value; return translate('login.account') })
+	const passwordLabel = computed<string>(() => { localeVersion.value; return translate('login.password') })
+	const accountPlaceholder = computed<string>(() => { localeVersion.value; return translate('login.accountPlaceholder') })
+	const passwordPlaceholder = computed<string>(() => { localeVersion.value; return translate('login.passwordPlaceholder') })
+	const submitText = computed<string>(() => { localeVersion.value; return translate('login.submit') })
+
+	onShow(() => { if (isLoggedIn()) { uni.reLaunch({ url: ROUTE_HOME }) } })
+
+	function openHome(): void {
+		submitting.value = false
+		uni.reLaunch({ url: ROUTE_HOME })
+	}
+
+	function loadCurrentUser(): void {
+		request({ url: API_PATH_CURRENT_USER, method: 'GET', data: {} as UTSJSONObject }).then((result) => {
+			if (result.success && result.data != null) {
+				const user = result.data as UTSJSONObject
+				const nameValue = user['name'] == null ? user['nickname'] : user['name']
+				const avatarValue = user['avatar']
+				const name = nameValue == null ? account.value : nameValue.toString()
+				const avatar = avatarValue == null ? '' : avatarValue.toString()
+				updateAuthProfile(name, avatar)
+			}
+			openHome()
+		})
+	}
+
+	function login(): void {
+		if (submitting.value) { return }
+		if (account.value.length == 0) {
+			uni.showToast({ title: translate('login.accountRequired'), icon: 'none' })
+			return
+		}
+		if (password.value.length == 0) {
+			uni.showToast({ title: translate('login.passwordRequired'), icon: 'none' })
+			return
+		}
+		submitting.value = true
+		request({ url: API_PATH_LOGIN, method: 'POST', data: { username: account.value, password: password.value } as UTSJSONObject }).then((result) => {
+			if (!result.success || result.data == null) {
+				submitting.value = false
+				uni.showToast({ title: result.message, icon: 'none' })
+				return
+			}
+			const data = result.data as UTSJSONObject
+			const tokenValue = data['accessToken'] == null ? data['token'] : data['accessToken']
+			const token = tokenValue == null ? '' : tokenValue.toString()
+			if (!saveAuthUser(token, account.value, account.value, '')) {
+				submitting.value = false
+				uni.showToast({ title: translate('login.invalidCredential'), icon: 'none' })
+				return
+			}
+			loadCurrentUser()
+		})
+	}
+</script>
+
+<style>
+	.page { flex: 1; background-color: #eef4ff; }
+	.login-card { margin: 88px 22px 30px 22px; padding: 32px 22px 28px 22px; border-radius: 20px; background-color: #ffffff; box-shadow: 0 12px 30px rgba(37, 99, 235, 0.10); }
+	.brand-mark { width: 58px; height: 58px; border-radius: 16px; background-color: #2563eb; align-items: center; justify-content: center; }
+	.brand-letter { font-size: 27px; font-weight: 700; color: #ffffff; }
+	.login-title { margin-top: 22px; font-size: 26px; font-weight: 700; color: #172033; }
+	.login-subtitle { margin-top: 8px; margin-bottom: 30px; font-size: 13px; color: #8791a3; }
+	.field-label { margin-bottom: 9px; font-size: 13px; font-weight: 600; color: #344054; }
+	.password-label { margin-top: 18px; }
+	.submit-wrap { margin-top: 24px; }
+</style>

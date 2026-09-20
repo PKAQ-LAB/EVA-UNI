@@ -1,0 +1,37 @@
+<template>
+	<view class="tabbar">
+		<view class="tab-item" @click="openHome">
+			<rice-icon name="home" :color="active == 'home' ? '#2563eb' : '#8b95a5'" size="22px"></rice-icon>
+			<text :class="active == 'home' ? 'tab-text tab-text-active' : 'tab-text'">{{ homeText }}</text>
+		</view>
+		<view class="tab-item" @click="openProfile">
+			<rice-icon name="user" :color="active == 'profile' ? '#2563eb' : '#8b95a5'" size="22px"></rice-icon>
+			<text :class="active == 'profile' ? 'tab-text tab-text-active' : 'tab-text'">{{ profileText }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup>
+	import { ROUTE_HOME, ROUTE_PROFILE } from '@/common/config/route-config.uts'
+	import { localeVersion, translate } from '@/common/i18n/index.uts'
+
+	const props = defineProps({ active: { type: String, default: 'home' } })
+	const active = computed<string>(() => props.active)
+	const homeText = computed<string>(() => { localeVersion.value; return translate('home.tab') })
+	const profileText = computed<string>(() => { localeVersion.value; return translate('profile.tab') })
+
+	function switchPage(target: string, url: string): void {
+		if (active.value == target) { return }
+		uni.reLaunch({ url: url })
+	}
+	function openHome(): void { switchPage('home', ROUTE_HOME) }
+	function openProfile(): void { switchPage('profile', ROUTE_PROFILE) }
+</script>
+
+<style>
+	.tabbar { position: fixed; left: 0; right: 0; bottom: 0; height: 62px; padding-bottom: 4px; background-color: #ffffff; border-top-width: 1px; border-top-color: #e5e7eb; flex-direction: row; align-items: center; z-index: 50; }
+	.tab-item { flex: 1; height: 58px; align-items: center; justify-content: center; }
+	.tab-text { margin-top: 3px; font-size: 11px; color: #8b95a5; }
+	.tab-text-active { color: #2563eb; font-weight: 700; }
+</style>
+

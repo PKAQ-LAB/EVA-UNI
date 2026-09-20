@@ -1,0 +1,63 @@
+import { API_BASE_URL, API_PATH_LOGIN, API_SUCCESS_CODE, API_TENANT_ENABLED, API_TENANT_ID, API_UNAUTHORIZED_CODE, REQUEST_TIMEOUT } from '@/common/config/request-config.uts'
+import { ROUTE_LOGIN } from '@/common/config/route-config.uts'
+import { translate } from '@/common/i18n/index.uts'
+import { clearAuthUser, getAuthToken } from '@/common/utils/auth.uts'
+
+export type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
+export type RequestOptions = { url: string; method: RequestMethod; data: UTSJSONObject | null }
+export type ApiResult = { success: boolean; message: string; data: any | null }
+
+let redirectingToLogin: boolean = false
+
+function logRequest(method: RequestMethod, url: string, status: string): void {
+	if (process.env.NODE_ENV != 'development') { return }
+	console.log('[API] ' + method + ' ' + url + ' | ' + status)
+}
+
+function redirectToLogin(): void {
+	if (redirectingToLogin) { return }
+	redirectingToLogin = true
+	clearAuthUser()
+	uni.reLaunch({ url: ROUTE_LOGIN, complete: () => { setTimeout(() => { redirectingToLogin = false }, 1000) } })
+}
+
+export function request(options: RequestOptions): Promise<ApiResult> {
+	if (API_BASE_URL.length == 0) {
+		return Promise.resolve({ success: false, message: translate('common.apiNotConfigured'), data: null } as ApiResult)
+	}
+	return new Promise<ApiResult>((resolve) => {
+		const token = getAuthToken()
+		const header = { 'Content-Type': 'application/json', 'Authorization': token.length > 0 ? 'Bearer ' + token : '' } as UTSJSONObject
+		if (API_TENANT_ENABLED && API_TENANT_ID.length > 0) { header['tenant-id'] = API_TENANT_ID }
+		uni.request({
+			url: API_BASE_URL + options.url,
+			method: options.method,
+			data: options.data == null ? {} : options.data,
+			header: header,
+			timeout: REQUEST_TIMEOUT,
+			success: (response) => {
+				logRequest(options.method, options.url, 'HTTP ' + response.statusCode.toString())
+				if (response.statusCode < 200 || response.statusCode >= 300 || response.data == null) {
+					resolve({ success: false, message: translate('common.requestFailed'), data: null })
+					return
+				}
+				const body = response.data as UTSJSONObject
+				const codeValue = body['code']
+				const code = codeValue == null ? -1 : codeValue as number
+				const messageValue = body['msg']
+				const message = messageValue == null ? '' : messageValue.toString()
+				if (code != API_SUCCESS_CODE) {
+					if (code == API_UNAUTHORIZED_CODE && options.url != API_PATH_LOGIN) { redirectToLogin() }
+					resolve({ success: false, message: message.length > 0 ? message : translate('common.requestFailed'), data: null })
+					return
+				}
+				resolve({ success: true, message: message.length > 0 ? message : translate('common.requestSuccess'), data: body['data'] })
+			},
+			fail: () => {
+				logRequest(options.method, options.url, 'FAILED')
+				resolve({ success: false, message: translate('common.networkError'), data: null })
+			}
+		})
+	})
+}
+
