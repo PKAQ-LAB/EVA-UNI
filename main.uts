@@ -1,0 +1,12 @@
+import App from './App.uvue'
+import { createSSRApp } from 'vue'
+
+// #ifdef WEB
+import '@/uni_modules/rice-ui/libs/style/index.css'
+// #endif
+
+export function createApp() {
+	const app = createSSRApp(App)
+	return { app }
+}
+

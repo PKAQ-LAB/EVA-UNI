@@ -1,0 +1,15 @@
+<script setup>
+	onLaunch(() => {})
+	onAppShow(() => {})
+	onAppHide(() => {})
+</script>
+
+<style>
+	@import "@/uni_modules/rice-ui/libs/style/index.css";
+
+	.page-root {
+		flex: 1;
+		background-color: #f5f7fa;
+	}
+</style>
+
