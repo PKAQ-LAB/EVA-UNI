@@ -1,3 +1,5 @@
+// 英文界面文案。翻译键须与简体中文保持一致，缺失键由翻译入口处理。
+
 export const EN_US_MESSAGES: UTSJSONObject = {
 	'app.name': 'Eva',
 	'common.loading': 'Loading...',

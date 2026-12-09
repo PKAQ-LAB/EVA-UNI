@@ -1,4 +1,5 @@
+// 移动端导航统一使用已注册路由，避免页面自行拼接路径。
+
 export const ROUTE_LOGIN: string = '/pages/login/login'
 export const ROUTE_HOME: string = '/pages/home/home'
 export const ROUTE_PROFILE: string = '/pages/profile/profile'
-

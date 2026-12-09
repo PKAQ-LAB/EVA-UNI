@@ -1,19 +1,32 @@
+// 普通请求使用访问令牌，刷新与设备撤销使用刷新令牌。
+
 import { API_PATH_REFRESH } from '@/common/config/request-config.uts'
 
 export const ACCESS_KEY = 'access_token'
 export const RENEW_KEY = 'refresh_token'
 export const RENEW_PATH = API_PATH_REFRESH
 
-// 原生 AT、RT 必须来自同一响应，整组替换，不与上一次的凭据拼接。
+/**
+ * 生成设备凭据对。
+ *
+ * 校验访问令牌和刷新令牌均存在，再序列化为单条原生安全记录。
+ */
 export function credentialRecord(data: UTSJSONObject): string {
     const access = data[ACCESS_KEY]
     const refresh = data[RENEW_KEY]
+
+    // 缺少访问令牌时不能建立可用身份。
     if (typeof access != 'string' || (access as string).trim().length == 0) { return '' }
+    // 缺少刷新令牌时不能覆盖原有凭据对。
     if (typeof refresh != 'string' || (refresh as string).trim().length == 0) { return '' }
     return JSON.stringify({ access_token: access, refresh_token: refresh })
 }
 
-// 只在认证层明确拒绝 AT 后换发。普通业务失败和资源权限不足都不能触发刷新。
+/**
+ * 判断访问令牌能否续签。
+ *
+ * 要求认证拒绝头和过期业务码同时出现，忽略普通网关错误。
+ */
 export function expiredAccess(status: number, code: string, rejected: boolean): boolean {
     return (status == 200 || status == 401) && rejected && code == '0x000-00005'
 }

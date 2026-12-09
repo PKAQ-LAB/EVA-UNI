@@ -6,21 +6,70 @@ import { translate } from '@/common/i18n/index.uts'
 import { field, authGeneration, credential, signedOut, beginLogin, newLogin, getAuthAccount, rememberUser, storeCredential, clearAuthUser, markRevokePending, clearRevokePending, revokePending, needsBootstrap, observeOtherTab, identityChanging, endLoginAttempt } from './auth.uts'
 
 export type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
-export type RequestOptions = { url: string; method: RequestMethod; data: UTSJSONObject | null }
-export type ApiResult = { success: boolean; message: string; code: string; status: number; data: any | null; rejected: boolean }
+
+/**
+ * 描述一次业务请求。
+ *
+ * 统一约束业务路径、方法和参数，调用方无需直接处理凭据。
+ */
+export type RequestOptions = {
+    // 以 /api/ 开头的业务相对路径。
+    url: string;
+    // 请求方法，决定认证恢复后是否允许重试。
+    method: RequestMethod;
+    // 请求体或查询参数，空请求使用 null。
+    data: UTSJSONObject | null
+}
+
+/**
+ * 描述请求处理结果。
+ *
+ * 通过网络状态、业务码和认证信号区分重试、提示及重新登录。
+ */
+export type ApiResult = {
+    // HTTP 状态和业务结果是否同时成功。
+    success: boolean;
+    // 业务提示或网络异常说明。
+    message: string;
+    // 服务端业务码，用于区分认证和资源拒绝。
+    code: string;
+    // HTTP 响应状态，未收到响应时为零。
+    status: number;
+    // 业务返回数据，失败时可能为空。
+    data: any | null;
+    // 认证层是否显式拒绝凭据。
+    rejected: boolean
+}
+
+/**
+ * 构建本地失败结果。
+ *
+ * 为未发送、网络失败等情况提供统一结构和本地化提示。
+ */
 function failure(key: string): ApiResult {
     return { success: false, code: '', message: translate(key), status: 0, data: null, rejected: false }
 }
 
+/**
+ * 发送单次接口请求。
+ *
+ * 根据平台附带 Cookie 或设备凭据，保留业务码和认证拒绝信号。
+ */
 function raw(options: RequestOptions, secret: string): Promise<ApiResult> {
     // #ifndef WEB
+    // 原生端无同源地址可回退，缺少服务地址时禁止请求。
     if (API_BASE_URL.length == 0) { return Promise.resolve(failure('common.apiNotConfigured')) }
     // #endif
+    // 只允许指定 API 相对路径，防止凭据发送到其他主机。
     if (!options.url.startsWith('/api/') || options.url.includes('\\')) { return Promise.resolve(failure('common.requestFailed')) }
+
     const appVersion = uni.getAppBaseInfo().appVersion
     const header: UTSJSONObject = { 'Content-Type': 'application/json', 'X-EVA-Request': '1', 'device': 'MOBILE' }
+
+    // 客户端提供版本时才上报，避免覆盖服务端缺省值。
     if (appVersion != null && appVersion.length > 0) { header['version'] = appVersion }
     // #ifndef WEB
+    // 只有受保护请求才发送当前设备凭据。
     if (secret.length > 0) { header['Authorization'] = 'Bearer ' + secret }
     // #endif
     return new Promise<ApiResult>((resolve) => {
@@ -34,16 +83,23 @@ function raw(options: RequestOptions, secret: string): Promise<ApiResult> {
                 const status = response.statusCode
                 const result = failure('common.requestFailed')
                 result.status = status
+                // 仅将结构化响应解析为 EVA 业务结果。
                 if (response.data != null && typeof response.data == 'object') {
                     const body = response.data as UTSJSONObject
                     result.success = status >= 200 && status < 300 && body.getBoolean('success') == true
                     result.code = field(body, 'code')
                     result.data = body['data']
                     const message = field(body, 'message')
+
+                    // 优先显示服务端提供的业务错误说明。
                     if (message.length > 0) { result.message = message }
                 }
+
                 const headers = response.header
+
+                // 按不区分大小写的方式读取平台返回的响应头。
                 for (const key of UTSJSONObject.keys(headers)) {
+                    // 识别后端认证层标记，避免将业务拒绝当作登录过期。
                     if (key.toLowerCase() == 'x-eva-auth-rejected') {
                         result.rejected = field(headers, key) == '1'
                         break
@@ -56,10 +112,17 @@ function raw(options: RequestOptions, secret: string): Promise<ApiResult> {
     })
 }
 
+/**
+ * 识别确认失效的身份。
+ *
+ * 区分认证失败、业务权限不足和服务暂不可用。
+ */
 function denied(r: ApiResult, authEndpoint: boolean): boolean {
+    // 服务异常或刷新竞争本身不能证明身份失效。
     if (r.status == 409 || r.status >= 500) { return false }
-    // 权限撤销、租户到期、锁定无需刷新，认证过滤器对这些响应不附过期头。
+    // 非认证协议的状态码不能用于判断令牌失效。
     if (r.status != 200 && r.status != 401) { return false }
+    // 锁定、下线、租户失效或权限变更均要求重新登录。
     if (r.code == '0x000-00003' || r.code == '0x000-00011' ||
         r.code == '0x000-00012' || r.code == '0x000-00023') { return true }
     return r.code == '0x000-00005' && (authEndpoint || r.rejected)
@@ -69,38 +132,65 @@ let pending: Promise<ApiResult> | null = null
 let pendingEpoch: number = -1
 // 已结束换发后迟到的旧 AT 拒绝响应，不能再次消耗新的 RT。
 let renewalRevision: number = 0
+
+/**
+ * 复核当前有效身份。
+ *
+ * 只读回查用户资料，防止在账号切换后继续执行旧操作。
+ */
 async function checkCurrentSession(epoch: number, clearExpired: boolean = true): Promise<ApiResult> {
     // 浏览器允许另一个标签页的 Set-Cookie 到达，只回读一次；原生仅验证本机已有的后继。
     // #ifdef WEB
     await new Promise<void>((resolve) => { setTimeout(() => { resolve() }, 150) })
     // #endif
+    // 换号或退出后不再处理旧请求的返回值。
     if (authGeneration() != epoch) { return failure('common.requestFailed') }
+
     const checked = credential(ACCESS_KEY)
     const state = await raw({ url: API_PATH_SESSION, method: 'GET', data: null }, checked)
+
+    // 换号或退出后不再处理旧请求的返回值。
     if (authGeneration() != epoch) { return failure('common.requestFailed') }
+    // 复核期间凭据又有更新时，不依据旧结果执行操作。
     if (checked != credential(ACCESS_KEY)) { return failure('login.retryOperation') }
+    // 只处理明确的身份失效，网络异常留给用户重试。
     if (denied(state, true)) {
+        // 仅在没有其他标签页换发竞争时清理已失效的登录状态。
         if (clearExpired) { clearAuthUser() }
         return state
     }
+    // 成功读取会话后再次确认账号，防止跨身份重放。
     if (state.success) {
+        // 空响应不能用于确认会话已恢复。
         if (state.data == null) { return failure('login.invalidCredential') }
+
         const data = state.data as UTSJSONObject
         const user = data['user_info'] as UTSJSONObject | null
+
+        // 缺少账号时不能确认返回的身份。
         if (user == null || field(user, 'account').length == 0) { return failure('login.invalidCredential') }
+        // 账号发生变化时要求用户按当前身份重新操作。
         if (getAuthAccount().length > 0 && getAuthAccount() != field(user, 'account')) { return failure('login.retryOperation') }
     }
     return state
 }
 
+/**
+ * 用刷新令牌申请新凭据。
+ *
+ * 只接受当前登录代次的完整响应，冲突时回读会话而不重复换发。
+ */
 async function renew(epoch: number): Promise<ApiResult> {
     const sent = credential(RENEW_KEY)
     // #ifndef WEB
+    // 原生设备缺失刷新令牌时不得退回使用访问令牌续签。
     if (sent.length == 0) { clearAuthUser(); return failure('login.invalidCredential') }
     // #endif
     const result = await raw({ url: RENEW_PATH, method: 'POST', data: null }, sent)
+
+    // 续期或复核期间退出时，禁止旧响应恢复登录。
     if (authGeneration() != epoch || signedOut()) { return failure('common.requestFailed') }
-    // 竞争失败只回读一次，不能据此撤销仍在换发中的另一端会话。
+    // 换发冲突只回读当前身份，不再次使用刷新令牌。
     if (result.status == 409) {
         // #ifdef WEB
         return await checkCurrentSession(epoch, false)
@@ -110,9 +200,12 @@ async function renew(epoch: number): Promise<ApiResult> {
         return await checkCurrentSession(epoch)
         // #endif
     }
+    // 区分凭据失效和暂时不可用，避免遇到断网就退出。
     if (!result.success) {
+        // 明确拒绝当前凭据后清理本机身份。
         if (denied(result, true)) {
             // #ifdef WEB
+            // 确认浏览器当前凭据也过期后才能清理身份。
             if (result.code == '0x000-00005' || result.code.length == 0) {
                 return await checkCurrentSession(epoch)
             }
@@ -122,6 +215,7 @@ async function renew(epoch: number): Promise<ApiResult> {
         return result
     }
     // #ifndef WEB
+    // 两枚新令牌必须作为同一条安全记录保存。
     if (result.data == null || !storeCredential(result.data as UTSJSONObject)) {
         clearAuthUser()
         return failure('login.invalidCredential')
@@ -131,45 +225,78 @@ async function renew(epoch: number): Promise<ApiResult> {
     return await checkCurrentSession(epoch)
 }
 
+/**
+ * 合并并发的续期请求。
+ *
+ * 仅同一登录代次共享任务，旧任务结束时不清除新任务。
+ */
 async function renewOnce(): Promise<ApiResult> {
     const epoch = authGeneration()
     const existing = pending
+
+    // 同一次登录中的并发请求复用正在进行的续期。
     if (existing != null && pendingEpoch == epoch) { return await existing }
+
     const work = renew(epoch)
     pendingEpoch = epoch
     pending = work
     try { return await work } finally {
+        // 旧任务退出时不得清除新身份刚建立的续期任务。
         if (pendingEpoch == epoch) { pending = null }
     }
 }
 
+/**
+ * 执行需要身份的业务请求。
+ *
+ * 识别过期信号并核实新身份，禁止自动重放写入。
+ */
 export async function request(options: RequestOptions): Promise<ApiResult> {
+    // 明确退出后禁止使用残留凭据进入受保护页面。
     if (signedOut()) { return failure('login.invalidCredential') }
+    // 跨标签页切换尚未结束时暂停业务操作。
     if (identityChanging()) { return failure('login.retryOperation') }
+
     const epoch = authGeneration()
+
+    // 重新引导完成之前只允许读取当前会话。
     if (options.url != API_PATH_SESSION && needsBootstrap()) {
         openLogin()
         return failure('login.retryOperation')
     }
+    // 换号或退出后不再处理旧请求的返回值。
     if (authGeneration() != epoch) { return failure('common.requestFailed') }
+
     const sent = credential(ACCESS_KEY)
     const sentRevision = renewalRevision
     let result = await raw(options, sent)
+
+    // 换号或退出后不再处理旧请求的返回值。
     if (authGeneration() != epoch) { return failure('common.requestFailed') }
+    // 只在服务端明确拒绝访问令牌时启动续签。
     if (expiredAccess(result.status, result.code, result.rejected)) {
         let restored: ApiResult
+
+        // 只有同一批凭据首次被拒绝时才续签，迟到的拒绝只做复核。
         if (sentRevision == renewalRevision) {
             restored = await renewOnce()
         } else {
             // 已发出的请求可能与同一设备的轮换并行，等新凭据落地再复核。
             const rotating = pending
+
+            // 等待同一身份的新凭据落地，避免误判当前会话。
             if (rotating != null && pendingEpoch == epoch) { await rotating }
+            // 续期或复核期间退出时，禁止旧响应恢复登录。
             if (authGeneration() != epoch || signedOut()) { return failure('login.retryOperation') }
             restored = await checkCurrentSession(epoch)
         }
+        // 身份复核失败时不再发送业务请求。
         if (!restored.success) { return restored }
+        // 续期或复核期间退出时，禁止旧响应恢复登录。
         if (authGeneration() != epoch || signedOut()) { return failure('login.retryOperation') }
+        // 会话读取可直接复用本次复核的资料。
         if (options.url == API_PATH_SESSION) { return restored }
+        // 任何写操作都不能因为凭据更新而自动重放。
         if (options.method != 'GET') { return failure('login.retryOperation') }
         // 浏览器不能读取 HttpOnly Cookie，也无法从回执证明租户相同。
         // #ifdef WEB
@@ -177,12 +304,16 @@ export async function request(options: RequestOptions): Promise<ApiResult> {
         // #endif
         // #ifndef WEB
         const current = credential(ACCESS_KEY)
+
+        // 只有本机凭据和当前身份都已确认时才能重试读取。
         if (current.length == 0 || getAuthAccount().length == 0) { return failure('login.retryOperation') }
         result = await raw(options, current)
+        // 换号或退出后不再处理旧请求的返回值。
         if (authGeneration() != epoch) { return failure('common.requestFailed') }
         return result
         // #endif
     }
+    // 明确的认证拒绝才会使当前身份失效。
     if (denied(result, options.url == API_PATH_SESSION)) { clearAuthUser() }
     return result
 }
@@ -190,13 +321,22 @@ export async function request(options: RequestOptions): Promise<ApiResult> {
 // 同一身份连续两次确认旧 Cookie 均被拒绝，才允许显式登录替换它。
 let rejectedLogoutEpoch: number = -1
 
+/**
+ * 核实当前设备的退出状态。
+ *
+ * 区分服务端已撤销和凭据冲突，防止误清除其他有效会话。
+ */
 async function confirmLogout(result: ApiResult, epoch: number): Promise<boolean> {
+    // 换号或退出后不再处理旧请求的返回值。
     if (authGeneration() != epoch) { return false }
     // JWT 退出以 RT 为准。AT 过期不能证明 RT 已撤销，也不能拿 RT 去读会话。
     // #ifdef WEB
     rejectedLogoutEpoch = -1
+    // 退出请求携带旧令牌时检查浏览器当前身份。
     if (result.status == 401 && result.code == '0x000-00005') {
         const state = await raw({ url: API_PATH_SESSION, method: 'GET', data: null }, '')
+
+        // 记录本次已确认失效的身份代次，避免跨账号复用证据。
         if (authGeneration() == epoch && expiredAccess(state.status, state.code, state.rejected)) {
             rejectedLogoutEpoch = epoch
         }
@@ -205,34 +345,59 @@ async function confirmLogout(result: ApiResult, epoch: number): Promise<boolean>
     return result.success || (result.status == 200 && result.code == '0x000-00005')
 }
 
+/**
+ * 提交登录请求。
+ *
+ * 先处理待撤销状态，再以账号、口令摘要及可选租户代码登录。
+ */
 export async function login(account: string, password: string): Promise<ApiResult> {
+    // 跨标签页切换尚未结束时暂停业务操作。
     if (identityChanging()) { return failure('login.retryOperation') }
+
     let path = API_PATH_NATIVE_LOGIN
     // #ifdef WEB
     path = API_PATH_WEB_LOGIN
+    // 再次登录前先处理上次尚未确认的服务端退出。
     if (revokePending()) {
         const epoch = authGeneration()
         const revoke = await raw({ url: API_PATH_LOGOUT, method: 'POST', data: null }, '')
+
+        // 换号或退出后不再处理旧请求的返回值。
         if (authGeneration() != epoch) { return failure('common.requestFailed') }
+
         const previouslyRejected = rejectedLogoutEpoch == epoch
         const confirmed = await confirmLogout(revoke, epoch)
+
+        // 换号或退出后不再处理旧请求的返回值。
         if (authGeneration() != epoch) { return failure('common.requestFailed') }
+        // 只有同一代次连续两次明确失效才允许用户手动替换身份。
         if (!confirmed && !(previouslyRejected && rejectedLogoutEpoch == epoch)) {
             return failure('profile.logoutUnconfirmed')
         }
-        // 两次拒绝仅允许手动换账号，撤销未确认标记必须保留到新登录成功。
+        // 退出有明确成功结果时才清除待撤销提示。
         if (confirmed) { clearRevokePending() }
     }
     // #endif
     const body: UTSJSONObject = { account: account, password: loginPasswordDigest(password) }
+
+    // 仅配置了租户代码时才传递租户选择。
     if (API_TENANT_CODE.length > 0) { body['tenantCode'] = API_TENANT_CODE }
+
     const epoch = beginLogin()
     const result = await raw({ url: path, method: 'POST', data: body }, '')
+
+    // 换号或退出后不再处理旧请求的返回值。
     if (authGeneration() != epoch) { return failure('common.requestFailed') }
+    // 失败的登录尝试必须结束跨标签页等待状态。
     if (!result.success) { endLoginAttempt(); return result }
+    // 仅在服务端确认成功后应用响应内容。
     if (result.success) {
+        // 缺少登录数据时不能建立本机身份。
         if (result.data == null) { clearAuthUser(); return failure('login.invalidCredential') }
+
         const data = result.data as UTSJSONObject
+
+        // 资料或凭据校验失败时清理残缺的登录状态。
         if (!rememberUser(data) || !storeCredential(data)) {
             clearAuthUser()
             return failure('login.invalidCredential')
@@ -242,32 +407,56 @@ export async function login(account: string, password: string): Promise<ApiResul
     return result
 }
 
+/**
+ * 恢复当前身份。
+ *
+ * 从会话接口加载资料，仅接纳同一登录代次的返回值。
+ */
 export async function restoreSession(): Promise<ApiResult> {
     // #ifndef WEB
+    // 原生启动时没有设备凭据，跳过无效的网络请求。
     if (credential(ACCESS_KEY).length == 0) {
+        // 已退出时不重复清理和广播身份变更。
         if (!signedOut()) { clearAuthUser() }
         return failure('login.invalidCredential')
     }
     // #endif
     const epoch = authGeneration()
     const result = await request({ url: API_PATH_SESSION, method: 'GET', data: null })
+
+    // 仅接纳当前登录代次的成功响应。
     if (authGeneration() != epoch || !result.success) { return result }
+    // 服务端未返回可识别的用户资料时禁止进入业务页。
     if (result.data == null || !rememberUser(result.data as UTSJSONObject)) { return failure('login.invalidCredential') }
     return result
 }
 
+/**
+ * 回到登录页。
+ *
+ * 重建页面栈，阻止返回已失效的受保护页面。
+ */
 export function openLogin(): void { uni.reLaunch({ url: ROUTE_LOGIN }) }
 
+/**
+ * 监听浏览器身份变更。
+ *
+ * 收到跨标签页切换后按最新身份重新引导或回到登录页。
+ */
 export function listenForIdentityChange(): void {
     // #ifdef WEB
     observeOtherTab()
     window.addEventListener('storage', () => {
+        // 忽略与当前账号无关的浏览器存储变化。
         if (!observeOtherTab()) { return }
+        // 其他页面正在切换或已退出时暂停展示旧资料。
         if (signedOut() || identityChanging()) { openLogin(); return }
         // 同一路由重新打开不保证触发 onShow，收到已完成的切换后直接确认新身份。
         const epoch = authGeneration()
         restoreSession().then((result) => {
+            // 换号或退出后不再处理旧请求的返回值。
             if (authGeneration() != epoch) { return }
+            // 只有确认新身份可用后才打开首页。
             if (result.success && !signedOut()) { uni.reLaunch({ url: ROUTE_HOME }) }
             else { openLogin() }
         })
@@ -275,17 +464,32 @@ export function listenForIdentityChange(): void {
     // #endif
 }
 
+/**
+ * 退出当前设备。
+ *
+ * 等待本次登录的续期结束，避免使用刚失效的凭据撤销。
+ */
 export async function logout(): Promise<ApiResult> {
+    // 身份已切换时不允许旧页面撤销新会话。
     if (needsBootstrap()) { openLogin(); return failure('login.retryOperation') }
+
     const before = authGeneration()
     const rotating = pending
+
+    // 退出前等待同一身份的续期完成。
     if (rotating != null && pendingEpoch == before) {
         await rotating
+        // 等待期间身份发生变化时停止撤销。
         if (authGeneration() != before || signedOut()) { return failure('login.retryOperation') }
     }
     return await revokeCurrentDevice()
 }
 
+/**
+ * 向服务端撤销设备身份。
+ *
+ * 先发出退出请求并立即清理本机资料，再核实服务端结果。
+ */
 async function revokeCurrentDevice(): Promise<ApiResult> {
     const secret = credential(RENEW_KEY)
     // 先阻止在途读/换发响应重新建立本地状态。
@@ -294,6 +498,8 @@ async function revokeCurrentDevice(): Promise<ApiResult> {
     clearAuthUser()
     const epoch = authGeneration()
     const result = await revocation
+
+    // 服务端确认退出后结束本地的待撤销状态。
     if (await confirmLogout(result, epoch)) { clearRevokePending(); result.success = true }
     return result
 }

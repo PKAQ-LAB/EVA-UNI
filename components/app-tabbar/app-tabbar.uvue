@@ -20,11 +20,29 @@
 	const homeText = computed<string>(() => { localeVersion.value; return translate('home.tab') })
 	const profileText = computed<string>(() => { localeVersion.value; return translate('profile.tab') })
 
+	/**
+	 * 切换底部导航页。
+	 *
+	 * 只重建目标页面，避免重复点击导致当前页闪烁。
+	 */
 	function switchPage(target: string, url: string): void {
+		// 重复点击当前标签不重建页面。
 		if (active.value == target) { return }
 		uni.reLaunch({ url: url })
 	}
+
+	/**
+	 * 打开首页。
+	 *
+	 * 通过公共导航逻辑切换到首页路由。
+	 */
 	function openHome(): void { switchPage('home', ROUTE_HOME) }
+
+	/**
+	 * 打开个人资料页。
+	 *
+	 * 通过公共导航逻辑切换到当前账号资料。
+	 */
 	function openProfile(): void { switchPage('profile', ROUTE_PROFILE) }
 </script>
 
@@ -34,4 +52,3 @@
 	.tab-text { margin-top: 3px; font-size: 11px; color: #8b95a5; }
 	.tab-text-active { color: #2563eb; font-weight: 700; }
 </style>
-

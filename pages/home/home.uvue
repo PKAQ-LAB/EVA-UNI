@@ -26,13 +26,21 @@
 	const status = ref('')
 	const retryLabel = computed<string>(() => { localeVersion.value; return translate('common.retry') })
 
+	/**
+	 * 加载受保护页面。
+	 *
+	 * 先显示页面外壳，再根据会话复核结果展示内容或重试入口。
+	 */
 	function load(): void {
 		ready.value = false
 		failed.value = false
 		status.value = translate('common.loading')
+		// 明确退出后禁止使用残留凭据进入受保护页面。
 		if (signedOut()) { openLogin(); return }
 		restoreSession().then((result) => {
+			// 明确退出后禁止使用残留凭据进入受保护页面。
 			if (signedOut()) { openLogin(); return }
+			// 复核未通过时隐藏受保护内容，提供重试入口。
 			if (!result.success) { failed.value = true; status.value = result.message; return }
 			ready.value = true
 		})
