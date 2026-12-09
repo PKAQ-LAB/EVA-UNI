@@ -3,25 +3,42 @@ const shifts: number[] = [
     7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21
 ]
 const roundConstants: number[] = []
+
+// 预先计算摘要算法的各轮常量。
 for (let i = 0; i < 64; i++) {
     roundConstants.push(Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296))
 }
 
+/**
+ * 生成登录口令摘要。
+ *
+ * 按 UTF-8 编码并执行 MD5，保持与服务端约定的字节和输出顺序一致。
+ */
 export function loginPasswordDigest(password: string): string {
     // 按 Unicode 码点编码，中文及成对代理项均与 PC 的 UTF-8 输入一致。
     const bytes: number[] = []
+
+    // 逐个读取口令字符，编码为与服务端一致的字节。
     for (let i = 0; i < password.length; i++) {
         let point = password.charCodeAt(i)
+
+        // 高代理项需要与后续低代理项配对。
         if (point >= 0xd800 && point <= 0xdbff && i + 1 < password.length) {
             const low = password.charCodeAt(i + 1)
+
+            // 确认组成有效码点后一次消费两个字符。
             if (low >= 0xdc00 && low <= 0xdfff) {
                 point = 0x10000 + ((point - 0xd800) << 10) + low - 0xdc00
                 i++
             }
         }
+        // 不成对的代理项使用标准替换字符。
         if (point >= 0xd800 && point <= 0xdfff) { point = 0xfffd }
+        // ASCII 字符直接使用单字节编码。
         if (point < 0x80) { bytes.push(point) }
+        // 较小码点按两字节编码。
         else if (point < 0x800) { bytes.push(0xc0 | (point >>> 6), 0x80 | (point & 63)) }
+        // 基本多文种平面内的其余码点使用三字节编码。
         else if (point < 0x10000) {
             bytes.push(0xe0 | (point >>> 12), 0x80 | ((point >>> 6) & 63), 0x80 | (point & 63))
         } else {
@@ -29,24 +46,39 @@ export function loginPasswordDigest(password: string): string {
                 0x80 | ((point >>> 6) & 63), 0x80 | (point & 63))
         }
     }
+
     let bitLength = bytes.length * 8
     bytes.push(0x80)
+    // 在最后八字节之前补零，给原始位长度留出空间。
     while (bytes.length % 64 != 56) { bytes.push(0) }
+    // 按小端顺序追加原始口令的位长度。
     for (let i = 0; i < 8; i++) {
         bytes.push(bitLength & 255)
         bitLength = Math.floor(bitLength / 256)
     }
+
     const state: number[] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]
+
+    // 逐个压缩 512 位消息块，累积摘要状态。
     for (let start = 0; start < bytes.length; start += 64) {
         const words: number[] = []
+
+        // 将每四个字节按小端顺序合成一个消息字。
         for (let index = start; index < start + 64; index += 4) {
             words.push(bytes[index] | (bytes[index + 1] << 8) | (bytes[index + 2] << 16) | (bytes[index + 3] << 24))
         }
+
         let a = state[0], b = state[1], c = state[2], d = state[3]
+
+        // 对当前消息块执行四轮共六十四步压缩。
         for (let i = 0; i < 64; i++) {
             let combine = 0, index = 0
+
+            // 第一轮按原始顺序选取消息字。
             if (i < 16) { combine = (b & c) | (~b & d); index = i }
+            // 第二轮按五倍步长重新排列消息字。
             else if (i < 32) { combine = (d & b) | (~d & c); index = (5 * i + 1) % 16 }
+            // 第三轮使用异或组合并按三倍步长取字。
             else if (i < 48) { combine = b ^ c ^ d; index = (3 * i + 5) % 16 }
             else { combine = c ^ (b | ~d); index = (7 * i) % 16 }
             const sum = (a + combine + roundConstants[i] + words[index]) | 0
@@ -57,9 +89,13 @@ export function loginPasswordDigest(password: string): string {
         state[0] = (state[0] + a) | 0; state[1] = (state[1] + b) | 0
         state[2] = (state[2] + c) | 0; state[3] = (state[3] + d) | 0
     }
+
     const digits = '0123456789abcdef'
     let digest = ''
+
+    // 逐个输出四个摘要状态字。
     for (const word of state) {
+        // 将每个字按低字节优先的顺序转为十六进制。
         for (let shift = 0; shift < 32; shift += 8) {
             const value = (word >>> shift) & 255
             digest += digits.charAt(value >>> 4) + digits.charAt(value & 15)

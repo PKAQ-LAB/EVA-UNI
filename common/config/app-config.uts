@@ -1,3 +1,4 @@
+// 品牌配置供登录页和无头像的资料页共同使用。
+
 export const APP_NAME: string = 'Eva'
 export const DEFAULT_AVATAR_TEXT: string = 'E'
-

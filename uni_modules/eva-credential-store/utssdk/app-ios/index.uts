@@ -1,4 +1,17 @@
+// 仅通过原生桥访问iOS 钥匙串，页面不接触持久化实现。
+
 import { LoadSecret, SaveSecret } from '../interface.uts'
 
+/**
+ * 读取本机凭据。
+ *
+ * 从设备安全存储中取回登录记录，无可用记录时返回空串。
+ */
 export const loadSecret: LoadSecret = (): string => EvaCredentialVault.read()
+
+/**
+ * 更新本机凭据。
+ *
+ * 以整条记录替换旧值，传入空串时清除本机记录并返回处理结果。
+ */
 export const saveSecret: SaveSecret = (secret: string): boolean => EvaCredentialVault.write(secret)

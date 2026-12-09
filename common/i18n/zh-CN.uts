@@ -1,3 +1,5 @@
+// 简体中文界面文案，同时作为其他语言缺少翻译时的默认来源。
+
 export const ZH_CN_MESSAGES: UTSJSONObject = {
 	'app.name': 'Eva',
 	'common.loading': '加载中...',

@@ -5,8 +5,12 @@ import { createSSRApp } from 'vue'
 import '@/uni_modules/rice-ui/libs/style/index.css'
 // #endif
 
+/**
+ * 创建应用实例。
+ *
+ * 将移动端页面入口交给 Vue，供各平台启动应用。
+ */
 export function createApp() {
 	const app = createSSRApp(App)
 	return { app }
 }
-

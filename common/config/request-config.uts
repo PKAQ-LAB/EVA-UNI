@@ -1,9 +1,24 @@
 // H5 采用同源 /api，App 和小程序应填写 HTTPS 后台域名，不含 /api。
+// 请求源，浏览器留空时使用当前站点。
 export const API_BASE_URL: string = ''
+
+// 单次请求超时毫秒数，也用于回收跨标签登录等待状态。
 export const REQUEST_TIMEOUT: number = 15000
+
+// 可选租户编码，空值不随登录请求提交。
 export const API_TENANT_CODE: string = ''
+
+// 浏览器登录并由服务端签发 HttpOnly Cookie。
 export const API_PATH_WEB_LOGIN: string = '/api/auth/login'
+
+// 原生与小程序登录并接收设备凭据。
 export const API_PATH_NATIVE_LOGIN: string = '/api/auth/native/login'
+
+// 仅撤销当前设备的登录状态。
 export const API_PATH_LOGOUT: string = '/api/auth/logout'
+
+// 按当前有效身份读取登录资料。
 export const API_PATH_SESSION: string = '/api/auth/session'
+
+// 到期后申请更换当前会话标识。
 export const API_PATH_ROTATE: string = '/api/auth/rotate'

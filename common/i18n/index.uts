@@ -8,26 +8,48 @@ export const DEFAULT_LOCALE: AppLocale = 'zh-CN'
 export const LOCALE_STORAGE_KEY: string = 'eva_uni_locale'
 export const localeVersion = ref<number>(0)
 
+/**
+ * 获取界面语言。
+ *
+ * 只接受项目提供的语言包，未知偏好回到默认值。
+ */
 export function getLocale(): AppLocale {
 	const saved = uni.getStorageSync(LOCALE_STORAGE_KEY) as string
 	return saved == 'en-US' ? 'en-US' : DEFAULT_LOCALE
 }
 
+/**
+ * 保存语言选择。
+ *
+ * 独立持久化偏好并通知已打开页面重算文案。
+ */
 export function setLocale(locale: AppLocale): void {
 	uni.setStorageSync(LOCALE_STORAGE_KEY, locale)
 	localeVersion.value = localeVersion.value + 1
 }
 
+/**
+ * 读取单个文案。
+ *
+ * 将缺失的键统一转换为空串，交给翻译入口回退。
+ */
 function readMessage(messages: UTSJSONObject, key: string): string {
 	const value = messages[key]
 	return value == null ? '' : value.toString()
 }
 
+/**
+ * 翻译页面文案。
+ *
+ * 先使用当前语言，依次回退到简体中文及原始键名。
+ */
 export function translate(key: string): string {
 	const currentMessages = getLocale() == 'en-US' ? EN_US_MESSAGES : ZH_CN_MESSAGES
 	const currentValue = readMessage(currentMessages, key)
+
+	// 命中当前语言时直接展示，避免覆盖已有翻译。
 	if (currentValue.length > 0) { return currentValue }
+
 	const fallbackValue = readMessage(ZH_CN_MESSAGES, key)
 	return fallbackValue.length > 0 ? fallbackValue : key
 }
-

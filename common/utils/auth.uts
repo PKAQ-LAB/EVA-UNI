@@ -15,6 +15,12 @@ let userName: string = ''
 let userAvatar: string = ''
 const SIGNED_OUT = 'eva_explicit_signout'
 const REVOKE_PENDING = 'eva_revoke_unconfirmed'
+
+/**
+ * 给出退出未确认的处理提示。
+ *
+ * 浏览器可在下次登录前重试，原生端需要从其他设备撤销。
+ */
 export function logoutPendingMessage(): string {
     // #ifdef WEB
     return translate('profile.logoutUnconfirmed')
@@ -23,8 +29,26 @@ export function logoutPendingMessage(): string {
     return translate('profile.nativeLogoutUnconfirmed')
     // #endif
 }
+
+/**
+ * 记录待撤销状态。
+ *
+ * 在请求发出前持久化标记，断网退出后仍能提醒用户。
+ */
 export function markRevokePending(): void { uni.setStorageSync(REVOKE_PENDING, 'yes') }
+
+/**
+ * 结束待撤销状态。
+ *
+ * 服务端确认退出或新身份建立后移除提示。
+ */
 export function clearRevokePending(): void { uni.removeStorageSync(REVOKE_PENDING) }
+
+/**
+ * 判断是否需要确认上次退出。
+ *
+ * 仅检查本机标记，不访问账号和凭据。
+ */
 export function revokePending(): boolean { return uni.getStorageSync(REVOKE_PENDING) == 'yes' }
 
 // 多标签共享的只是变更序号。真实身份始终由后端的 Cookie 会话确认。
@@ -32,10 +56,21 @@ const WEB_REVISION = 'eva_web_identity_revision'
 let knownRevision: string | null = null
 let bootstrapRequired = false
 
+/**
+ * 读取浏览器身份变更序号。
+ *
+ * 各标签页只交换非敏感序号，身份以服务端为准。
+ */
 function sharedRevision(): string {
     const value = uni.getStorageSync(WEB_REVISION)
     return typeof value == 'string' ? value as string : ''
 }
+
+/**
+ * 通知同源标签页切换身份。
+ *
+ * 分别标记切换中和切换结束，并忽略本页自己的通知。
+ */
 function publishRevision(changing: boolean = false): void {
     // #ifdef WEB
     const next = (changing ? 'changing:' : 'settled:') + Date.now().toString() + ':' + Math.random().toString()
@@ -43,10 +78,19 @@ function publishRevision(changing: boolean = false): void {
     uni.setStorageSync(WEB_REVISION, next)
     // #endif
 }
+
+/**
+ * 检查其他标签页是否已换号。
+ *
+ * 身份序号改变时作废在途请求和旧资料，等待重新引导。
+ */
 export function observeOtherTab(): boolean {
     // #ifdef WEB
     const revision = sharedRevision()
+
+    // 首次进入页面时只建立基线，不触发切换。
     if (knownRevision == null) { knownRevision = revision }
+    // 检测到换号后立即丢弃旧身份的缓存。
     if (knownRevision != revision) {
         knownRevision = revision
         epoch++
@@ -59,9 +103,17 @@ export function observeOtherTab(): boolean {
     // #endif
     return false
 }
+
+/**
+ * 判断另一标签页是否正在登录。
+ *
+ * 登录切换期间阻止旧表单提交，超时后允许恢复。
+ */
 export function identityChanging(): boolean {
     // #ifdef WEB
     const parts = sharedRevision().split(':')
+
+    // 只有进行中的登录需要暂时阻止其他标签页操作。
     if (parts.length == 3 && parts[0] == 'changing') {
         // 标签页崩溃未完成登录时，网络请求超时后可重新引导。
         return Date.now() - parseFloat(parts[1]) < REQUEST_TIMEOUT + 2000
@@ -69,22 +121,74 @@ export function identityChanging(): boolean {
     // #endif
     return false
 }
+
+/**
+ * 判断当前页面是否需要重新获取身份。
+ *
+ * 先同步同源标签页状态，避免沿用旧账号的资料。
+ */
 export function needsBootstrap(): boolean { observeOtherTab(); return bootstrapRequired }
+
+/**
+ * 获取请求所属的登录代次。
+ *
+ * 接收响应前再次比对，丢弃退出或换号之前的响应。
+ */
 export function authGeneration(): number { observeOtherTab(); return epoch }
+
+/**
+ * 检查用户是否明确退出。
+ *
+ * 仅以本机标记阻止遗留凭据自动恢复会话。
+ */
 export function signedOut(): boolean { return uni.getStorageSync(SIGNED_OUT) == 'yes' }
+
+/**
+ * 读取当前登录账号。
+ *
+ * 账号来自已经通过身份校验的用户资料。
+ */
 export function getAuthAccount(): string { return userAccount }
+
+/**
+ * 获取页面展示名。
+ *
+ * 缺少档案姓名和昵称时展示登录账号。
+ */
 export function getAuthName(): string { return userName.length > 0 ? userName : userAccount }
+
+/**
+ * 获取资料页头像。
+ *
+ * 只返回当前登录代次缓存的头像地址。
+ */
 export function getAuthAvatar(): string { return userAvatar }
+
+/**
+ * 生成头像占位文字。
+ *
+ * 优先取展示名首字，无可用资料时使用品牌占位符。
+ */
 export function getAvatarText(): string {
     const name = getAuthName()
     return name.length > 0 ? name.substring(0, 1) : DEFAULT_AVATAR_TEXT
 }
 
+/**
+ * 读取认证响应中的字符串。
+ *
+ * 缺失字段或类型错误统一返回空串。
+ */
 export function field(data: UTSJSONObject, key: string): string {
     const value = data[key]
     return typeof value == 'string' ? value as string : ''
 }
 
+/**
+ * 清除旧版登录残留。
+ *
+ * 仅移除历史认证键，保留语言等独立偏好。
+ */
 export function clearLegacyStorage(): void {
     uni.removeStorageSync('eva_uni_auth_token')
     uni.removeStorageSync('eva_uni_auth_account')
@@ -92,29 +196,46 @@ export function clearLegacyStorage(): void {
     uni.removeStorageSync('eva_uni_auth_avatar')
 }
 
+/**
+ * 读取当前设备的请求凭据。
+ *
+ * 首次使用时加载安全存储，明确退出后禁止继续使用。
+ */
 export function credential(key: string): string {
+    // 懒加载设备凭据，避免每个请求都访问安全存储。
     if (!loaded) {
         loaded = true
         // #ifdef APP-ANDROID || APP-IOS
         runtimeSecret = loadSecret()
         // #endif
     }
+    // 退出后即使安全存储暂时不可用，也不再发送旧凭据。
     if (runtimeSecret.length == 0 || signedOut()) { return '' }
     try {
         const pair = JSON.parseObject(runtimeSecret)
+
+        // 只读取已成功解析的设备记录。
         if (pair != null) { return field(pair, key) }
     } catch (_) {}
     return ''
 }
 
+/**
+ * 保存本次登录或续期的凭据。
+ *
+ * 浏览器交给 HttpOnly Cookie，原生先写安全存储再更新内存。
+ */
 export function storeCredential(data: UTSJSONObject): boolean {
     // #ifdef WEB
     return true
     // #endif
     // #ifndef WEB
     const next = credentialRecord(data)
+
+    // 拒绝不完整的凭据，防止覆盖可用记录。
     if (next.length == 0) { return false }
     // #ifdef APP-ANDROID || APP-IOS
+    // 安全存储写入失败时不在内存中启用新凭据。
     if (!saveSecret(next)) { return false }
     // #endif
     loaded = true
@@ -123,20 +244,51 @@ export function storeCredential(data: UTSJSONObject): boolean {
     // #endif
 }
 
+/**
+ * 保存已核实的登录资料。
+ *
+ * 要求响应中包含账号，成功后解除重新引导限制。
+ */
 export function rememberUser(data: UTSJSONObject): boolean {
     const user = data['user_info'] as UTSJSONObject | null
+
+    // 缺少账号时不能确认返回的身份。
     if (user == null || field(user, 'account').length == 0) { return false }
     bootstrapRequired = false
     userAccount = field(user, 'account')
     userName = field(user, 'name')
+    // 未填写姓名时优先使用昵称。
     if (userName.length == 0) { userName = field(user, 'nickName') }
     userAvatar = field(user, 'avatar')
     return true
 }
 
+/**
+ * 结束未成功的登录尝试。
+ *
+ * 通知其他标签页停止等待，重新向服务端确认当前身份。
+ */
 export function endLoginAttempt(): void { publishRevision() }
+
+/**
+ * 开始新的登录尝试。
+ *
+ * 使旧请求失效，并通知其他标签页暂停提交。
+ */
 export function beginLogin(): number { publishRevision(true); epoch++; return epoch }
+
+/**
+ * 确认新身份已建立。
+ *
+ * 清除退出和待撤销标记，再通知其他标签页恢复。
+ */
 export function newLogin(): void { epoch++; clearRevokePending(); uni.removeStorageSync(SIGNED_OUT); publishRevision() }
+
+/**
+ * 清理本机身份。
+ *
+ * 立即停止使用旧凭据并阻止自动登录，不删除语言设置。
+ */
 export function clearAuthUser(): void {
     epoch++
     loaded = true

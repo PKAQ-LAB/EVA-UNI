@@ -38,13 +38,21 @@
 	const status = ref('')
 	const retryLabel = computed<string>(() => { localeVersion.value; return translate('common.retry') })
 
+	/**
+	 * 加载当前设备的个人资料。
+	 *
+	 * 完成身份复核后再读取姓名、账号和头像，避免展示上次登录的用户。
+	 */
 	function load(): void {
 		ready.value = false
 		failed.value = false
 		status.value = translate('common.loading')
+		// 明确退出后禁止使用残留凭据进入受保护页面。
 		if (signedOut()) { openLogin(); return }
 		restoreSession().then((result) => {
+			// 明确退出后禁止使用残留凭据进入受保护页面。
 			if (signedOut()) { openLogin(); return }
+			// 复核未通过时隐藏受保护内容，提供重试入口。
 			if (!result.success) { failed.value = true; status.value = result.message; return }
 			name.value = getAuthName()
 			account.value = getAuthAccount()
@@ -55,11 +63,17 @@
 	}
 	onShow(load)
 
+	/**
+	 * 从个人资料页退出。
+	 *
+	 * 无论服务端是否确认撤销都返回登录页，必要时提示手动处理。
+	 */
 	function logout(): void {
 		ready.value = false
 		status.value = translate('common.loading')
 		endSession().then((result) => {
 			openLogin()
+			// 本地已退出，但服务器未确认撤销时要提醒用户。
 			if (!result.success) { uni.showToast({ title: logoutPendingMessage(), icon: 'none' }) }
 		})
 	}

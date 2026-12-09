@@ -1,11 +1,20 @@
+// 当前设备以同一会话标识完成业务请求、轮换和退出。
+
 import { API_PATH_ROTATE } from '@/common/config/request-config.uts'
 
 export const ACCESS_KEY = 'session_token'
 export const RENEW_KEY = 'session_token'
 export const RENEW_PATH = API_PATH_ROTATE
 
+/**
+ * 生成设备凭据记录。
+ *
+ * 校验登录响应中的凭据，拒绝将空值保存到设备。
+ */
 export function credentialRecord(data: UTSJSONObject): string {
     const token = data[ACCESS_KEY]
+
+    // 拒绝缺失或空白的会话标识。
     if (typeof token != 'string' || (token as string).trim().length == 0) { return '' }
     return JSON.stringify({ session_token: token })
 }

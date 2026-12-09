@@ -1,6 +1,12 @@
 <script setup>
 	import { clearLegacyStorage } from '@/common/utils/auth.uts'
 	import { listenForIdentityChange } from '@/common/utils/request.uts'
+
+	/**
+	 * 初始化移动端认证。
+	 *
+	 * 清理旧版残留，启动浏览器标签页之间的身份同步。
+	 */
 	onLaunch(() => { clearLegacyStorage(); listenForIdentityChange() })
 	onAppShow(() => {})
 	onAppHide(() => {})
