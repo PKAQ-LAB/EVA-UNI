@@ -4,6 +4,7 @@
 			<view class="brand-mark"><text class="brand-letter">{{ brandLetter }}</text></view>
 			<text class="login-title">{{ titleText }}</text>
 			<text class="login-subtitle">{{ subtitleText }}</text>
+			<text v-if="pendingRevoke" class="field-label">{{ logoutNotice }}</text>
 			<text class="field-label">{{ accountLabel }}</text>
 			<rice-input v-model="account" :placeholder="accountPlaceholder" border="none" prefix-icon="user" clearable height="50px" :custom-style="inputStyle"></rice-input>
 			<text class="field-label password-label">{{ passwordLabel }}</text>
@@ -15,15 +16,17 @@
 
 <script setup>
 	import { DEFAULT_AVATAR_TEXT } from '@/common/config/app-config.uts'
-	import { API_PATH_CURRENT_USER, API_PATH_LOGIN } from '@/common/config/request-config.uts'
+
 	import { ROUTE_HOME } from '@/common/config/route-config.uts'
 	import { localeVersion, translate } from '@/common/i18n/index.uts'
-	import { isLoggedIn, saveAuthUser, updateAuthProfile } from '@/common/utils/auth.uts'
-	import { request } from '@/common/utils/request.uts'
+	import { logoutPendingMessage, signedOut, revokePending } from '@/common/utils/auth.uts'
+	import { login as authenticate, restoreSession } from '@/common/utils/request.uts'
 
 	const account = ref<string>('')
 	const password = ref<string>('')
 	const submitting = ref<boolean>(false)
+	const pendingRevoke = ref<boolean>(false)
+	const logoutNotice = computed<string>(() => { localeVersion.value; return logoutPendingMessage() })
 	const brandLetter = ref<string>(DEFAULT_AVATAR_TEXT)
 	const inputStyle = { backgroundColor: '#f4f6f8', borderRadius: '12px', paddingLeft: '14px', paddingRight: '14px' } as UTSJSONObject
 	const titleText = computed<string>(() => { localeVersion.value; return translate('login.title') })
@@ -34,26 +37,14 @@
 	const passwordPlaceholder = computed<string>(() => { localeVersion.value; return translate('login.passwordPlaceholder') })
 	const submitText = computed<string>(() => { localeVersion.value; return translate('login.submit') })
 
-	onShow(() => { if (isLoggedIn()) { uni.reLaunch({ url: ROUTE_HOME }) } })
-
-	function openHome(): void {
-		submitting.value = false
-		uni.reLaunch({ url: ROUTE_HOME })
-	}
-
-	function loadCurrentUser(): void {
-		request({ url: API_PATH_CURRENT_USER, method: 'GET', data: {} as UTSJSONObject }).then((result) => {
-			if (result.success && result.data != null) {
-				const user = result.data as UTSJSONObject
-				const nameValue = user['name'] == null ? user['nickname'] : user['name']
-				const avatarValue = user['avatar']
-				const name = nameValue == null ? account.value : nameValue.toString()
-				const avatar = avatarValue == null ? '' : avatarValue.toString()
-				updateAuthProfile(name, avatar)
-			}
-			openHome()
-		})
-	}
+	onShow(() => {
+		pendingRevoke.value = revokePending()
+		if (!signedOut() && !submitting.value) {
+			restoreSession().then((result) => {
+				if (result.success && !submitting.value && !signedOut()) { uni.reLaunch({ url: ROUTE_HOME }) }
+			})
+		}
+	})
 
 	function login(): void {
 		if (submitting.value) { return }
@@ -66,21 +57,12 @@
 			return
 		}
 		submitting.value = true
-		request({ url: API_PATH_LOGIN, method: 'POST', data: { username: account.value, password: password.value } as UTSJSONObject }).then((result) => {
-			if (!result.success || result.data == null) {
-				submitting.value = false
-				uni.showToast({ title: result.message, icon: 'none' })
-				return
-			}
-			const data = result.data as UTSJSONObject
-			const tokenValue = data['accessToken'] == null ? data['token'] : data['accessToken']
-			const token = tokenValue == null ? '' : tokenValue.toString()
-			if (!saveAuthUser(token, account.value, account.value, '')) {
-				submitting.value = false
-				uni.showToast({ title: translate('login.invalidCredential'), icon: 'none' })
-				return
-			}
-			loadCurrentUser()
+		authenticate(account.value, password.value).then((result) => {
+			submitting.value = false
+			if (result.success) {
+				password.value = ''
+				uni.reLaunch({ url: ROUTE_HOME })
+			} else { uni.showToast({ title: result.message, icon: 'none' }) }
 		})
 	}
 </script>

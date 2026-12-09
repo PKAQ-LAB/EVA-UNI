@@ -1,0 +1,19 @@
+import { API_PATH_REFRESH } from '@/common/config/request-config.uts'
+
+export const ACCESS_KEY = 'access_token'
+export const RENEW_KEY = 'refresh_token'
+export const RENEW_PATH = API_PATH_REFRESH
+
+// 原生 AT、RT 必须来自同一响应，整组替换，不与上一次的凭据拼接。
+export function credentialRecord(data: UTSJSONObject): string {
+    const access = data[ACCESS_KEY]
+    const refresh = data[RENEW_KEY]
+    if (typeof access != 'string' || (access as string).trim().length == 0) { return '' }
+    if (typeof refresh != 'string' || (refresh as string).trim().length == 0) { return '' }
+    return JSON.stringify({ access_token: access, refresh_token: refresh })
+}
+
+// 只在认证层明确拒绝 AT 后换发。普通业务失败和资源权限不足都不能触发刷新。
+export function expiredAccess(status: number, code: string, rejected: boolean): boolean {
+    return (status == 200 || status == 401) && rejected && code == '0x000-00005'
+}

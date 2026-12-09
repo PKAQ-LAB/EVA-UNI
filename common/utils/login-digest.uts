@@ -1,0 +1,69 @@
+// EVA 的注册与 PC 登录共用这个口令表示，摘要仍须经 HTTPS 传输。
+const shifts: number[] = [
+    7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21
+]
+const roundConstants: number[] = []
+for (let i = 0; i < 64; i++) {
+    roundConstants.push(Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296))
+}
+
+export function loginPasswordDigest(password: string): string {
+    // 按 Unicode 码点编码，中文及成对代理项均与 PC 的 UTF-8 输入一致。
+    const bytes: number[] = []
+    for (let i = 0; i < password.length; i++) {
+        let point = password.charCodeAt(i)
+        if (point >= 0xd800 && point <= 0xdbff && i + 1 < password.length) {
+            const low = password.charCodeAt(i + 1)
+            if (low >= 0xdc00 && low <= 0xdfff) {
+                point = 0x10000 + ((point - 0xd800) << 10) + low - 0xdc00
+                i++
+            }
+        }
+        if (point >= 0xd800 && point <= 0xdfff) { point = 0xfffd }
+        if (point < 0x80) { bytes.push(point) }
+        else if (point < 0x800) { bytes.push(0xc0 | (point >>> 6), 0x80 | (point & 63)) }
+        else if (point < 0x10000) {
+            bytes.push(0xe0 | (point >>> 12), 0x80 | ((point >>> 6) & 63), 0x80 | (point & 63))
+        } else {
+            bytes.push(0xf0 | (point >>> 18), 0x80 | ((point >>> 12) & 63),
+                0x80 | ((point >>> 6) & 63), 0x80 | (point & 63))
+        }
+    }
+    let bitLength = bytes.length * 8
+    bytes.push(0x80)
+    while (bytes.length % 64 != 56) { bytes.push(0) }
+    for (let i = 0; i < 8; i++) {
+        bytes.push(bitLength & 255)
+        bitLength = Math.floor(bitLength / 256)
+    }
+    const state: number[] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]
+    for (let start = 0; start < bytes.length; start += 64) {
+        const words: number[] = []
+        for (let index = start; index < start + 64; index += 4) {
+            words.push(bytes[index] | (bytes[index + 1] << 8) | (bytes[index + 2] << 16) | (bytes[index + 3] << 24))
+        }
+        let a = state[0], b = state[1], c = state[2], d = state[3]
+        for (let i = 0; i < 64; i++) {
+            let combine = 0, index = 0
+            if (i < 16) { combine = (b & c) | (~b & d); index = i }
+            else if (i < 32) { combine = (d & b) | (~d & c); index = (5 * i + 1) % 16 }
+            else if (i < 48) { combine = b ^ c ^ d; index = (3 * i + 5) % 16 }
+            else { combine = c ^ (b | ~d); index = (7 * i) % 16 }
+            const sum = (a + combine + roundConstants[i] + words[index]) | 0
+            const shift = shifts[Math.floor(i / 16) * 4 + i % 4]
+            const next = (b + ((sum << shift) | (sum >>> (32 - shift)))) | 0
+            a = d; d = c; c = b; b = next
+        }
+        state[0] = (state[0] + a) | 0; state[1] = (state[1] + b) | 0
+        state[2] = (state[2] + c) | 0; state[3] = (state[3] + d) | 0
+    }
+    const digits = '0123456789abcdef'
+    let digest = ''
+    for (const word of state) {
+        for (let shift = 0; shift < 32; shift += 8) {
+            const value = (word >>> shift) & 255
+            digest += digits.charAt(value >>> 4) + digits.charAt(value & 15)
+        }
+    }
+    return digest
+}

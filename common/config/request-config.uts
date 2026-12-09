@@ -1,11 +1,9 @@
-// 按目标项目环境填写，不在脚手架中保存真实服务地址或凭据。
+// H5 采用同源 /api，App 和小程序应填写 HTTPS 后台域名，不含 /api。
 export const API_BASE_URL: string = ''
 export const REQUEST_TIMEOUT: number = 15000
-export const API_TENANT_ENABLED: boolean = false
-export const API_TENANT_ID: string = ''
-export const API_SUCCESS_CODE: number = 0
-export const API_UNAUTHORIZED_CODE: number = 401
-
-export const API_PATH_LOGIN: string = '/api/auth/login'
+export const API_TENANT_CODE: string = ''
+export const API_PATH_WEB_LOGIN: string = '/api/auth/login'
+export const API_PATH_NATIVE_LOGIN: string = '/api/auth/native/login'
 export const API_PATH_LOGOUT: string = '/api/auth/logout'
-export const API_PATH_CURRENT_USER: string = '/api/auth/current-user'
+export const API_PATH_SESSION: string = '/api/auth/session'
+export const API_PATH_REFRESH: string = '/api/auth/getAlpha'

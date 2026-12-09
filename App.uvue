@@ -1,5 +1,7 @@
 <script setup>
-	onLaunch(() => {})
+	import { clearLegacyStorage } from '@/common/utils/auth.uts'
+	import { listenForIdentityChange } from '@/common/utils/request.uts'
+	onLaunch(() => { clearLegacyStorage(); listenForIdentityChange() })
 	onAppShow(() => {})
 	onAppHide(() => {})
 </script>

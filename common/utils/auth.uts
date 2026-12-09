@@ -1,56 +1,155 @@
+import { credentialRecord } from './auth-jwt.uts'
+import { REQUEST_TIMEOUT } from '@/common/config/request-config.uts'
+import { translate } from '@/common/i18n/index.uts'
 import { DEFAULT_AVATAR_TEXT } from '@/common/config/app-config.uts'
-import { ROUTE_LOGIN } from '@/common/config/route-config.uts'
+// #ifdef APP-ANDROID || APP-IOS
+import { loadSecret, saveSecret } from '@/uni_modules/eva-credential-store'
+// #endif
 
-export const AUTH_TOKEN_KEY: string = 'eva_uni_auth_token'
-export const AUTH_ACCOUNT_KEY: string = 'eva_uni_auth_account'
-export const AUTH_NAME_KEY: string = 'eva_uni_auth_name'
-export const AUTH_AVATAR_KEY: string = 'eva_uni_auth_avatar'
-
-export function getAuthToken(): string { return uni.getStorageSync(AUTH_TOKEN_KEY) as string }
-export function getAuthAccount(): string { return uni.getStorageSync(AUTH_ACCOUNT_KEY) as string }
-export function getAuthAvatar(): string { return uni.getStorageSync(AUTH_AVATAR_KEY) as string }
-
-export function getAuthName(): string {
-	const name = uni.getStorageSync(AUTH_NAME_KEY) as string
-	return name.length > 0 ? name : getAuthAccount()
+// 整组凭据作为一条记录保存，避免刷新后两枚凭据版本不一致。
+let runtimeSecret: string = ''
+let loaded: boolean = false
+let epoch: number = 0
+let userAccount: string = ''
+let userName: string = ''
+let userAvatar: string = ''
+const SIGNED_OUT = 'eva_explicit_signout'
+const REVOKE_PENDING = 'eva_revoke_unconfirmed'
+export function logoutPendingMessage(): string {
+    // #ifdef WEB
+    return translate('profile.logoutUnconfirmed')
+    // #endif
+    // #ifndef WEB
+    return translate('profile.nativeLogoutUnconfirmed')
+    // #endif
 }
+export function markRevokePending(): void { uni.setStorageSync(REVOKE_PENDING, 'yes') }
+export function clearRevokePending(): void { uni.removeStorageSync(REVOKE_PENDING) }
+export function revokePending(): boolean { return uni.getStorageSync(REVOKE_PENDING) == 'yes' }
 
+// 多标签共享的只是变更序号。真实身份始终由后端的 Cookie 会话确认。
+const WEB_REVISION = 'eva_web_identity_revision'
+let knownRevision: string | null = null
+let bootstrapRequired = false
+
+function sharedRevision(): string {
+    const value = uni.getStorageSync(WEB_REVISION)
+    return typeof value == 'string' ? value as string : ''
+}
+function publishRevision(changing: boolean = false): void {
+    // #ifdef WEB
+    const next = (changing ? 'changing:' : 'settled:') + Date.now().toString() + ':' + Math.random().toString()
+    knownRevision = next
+    uni.setStorageSync(WEB_REVISION, next)
+    // #endif
+}
+export function observeOtherTab(): boolean {
+    // #ifdef WEB
+    const revision = sharedRevision()
+    if (knownRevision == null) { knownRevision = revision }
+    if (knownRevision != revision) {
+        knownRevision = revision
+        epoch++
+        bootstrapRequired = true
+        userAccount = ''
+        userName = ''
+        userAvatar = ''
+        return true
+    }
+    // #endif
+    return false
+}
+export function identityChanging(): boolean {
+    // #ifdef WEB
+    const parts = sharedRevision().split(':')
+    if (parts.length == 3 && parts[0] == 'changing') {
+        // 标签页崩溃未完成登录时，网络请求超时后可重新引导。
+        return Date.now() - parseFloat(parts[1]) < REQUEST_TIMEOUT + 2000
+    }
+    // #endif
+    return false
+}
+export function needsBootstrap(): boolean { observeOtherTab(); return bootstrapRequired }
+export function authGeneration(): number { observeOtherTab(); return epoch }
+export function signedOut(): boolean { return uni.getStorageSync(SIGNED_OUT) == 'yes' }
+export function getAuthAccount(): string { return userAccount }
+export function getAuthName(): string { return userName.length > 0 ? userName : userAccount }
+export function getAuthAvatar(): string { return userAvatar }
 export function getAvatarText(): string {
-	const name = getAuthName()
-	return name.length > 0 ? name.substring(0, 1) : DEFAULT_AVATAR_TEXT
+    const name = getAuthName()
+    return name.length > 0 ? name.substring(0, 1) : DEFAULT_AVATAR_TEXT
 }
 
-export function isLoggedIn(): boolean {
-	return getAuthToken().length > 0 && getAuthAccount().length > 0
+export function field(data: UTSJSONObject, key: string): string {
+    const value = data[key]
+    return typeof value == 'string' ? value as string : ''
 }
 
-export function saveAuthUser(token: string, account: string, name: string, avatar: string): boolean {
-	if (token.length == 0 || account.length == 0) {
-		clearAuthUser()
-		return false
-	}
-	uni.setStorageSync(AUTH_TOKEN_KEY, token)
-	uni.setStorageSync(AUTH_ACCOUNT_KEY, account)
-	uni.setStorageSync(AUTH_NAME_KEY, name)
-	uni.setStorageSync(AUTH_AVATAR_KEY, avatar)
-	return isLoggedIn()
+export function clearLegacyStorage(): void {
+    uni.removeStorageSync('eva_uni_auth_token')
+    uni.removeStorageSync('eva_uni_auth_account')
+    uni.removeStorageSync('eva_uni_auth_name')
+    uni.removeStorageSync('eva_uni_auth_avatar')
 }
 
-export function updateAuthProfile(name: string, avatar: string): void {
-	uni.setStorageSync(AUTH_NAME_KEY, name)
-	uni.setStorageSync(AUTH_AVATAR_KEY, avatar)
+export function credential(key: string): string {
+    if (!loaded) {
+        loaded = true
+        // #ifdef APP-ANDROID || APP-IOS
+        runtimeSecret = loadSecret()
+        // #endif
+    }
+    if (runtimeSecret.length == 0 || signedOut()) { return '' }
+    try {
+        const pair = JSON.parseObject(runtimeSecret)
+        if (pair != null) { return field(pair, key) }
+    } catch (_) {}
+    return ''
 }
 
+export function storeCredential(data: UTSJSONObject): boolean {
+    // #ifdef WEB
+    return true
+    // #endif
+    // #ifndef WEB
+    const next = credentialRecord(data)
+    if (next.length == 0) { return false }
+    // #ifdef APP-ANDROID || APP-IOS
+    if (!saveSecret(next)) { return false }
+    // #endif
+    loaded = true
+    runtimeSecret = next
+    return true
+    // #endif
+}
+
+export function rememberUser(data: UTSJSONObject): boolean {
+    const user = data['user_info'] as UTSJSONObject | null
+    if (user == null || field(user, 'account').length == 0) { return false }
+    bootstrapRequired = false
+    userAccount = field(user, 'account')
+    userName = field(user, 'name')
+    if (userName.length == 0) { userName = field(user, 'nickName') }
+    userAvatar = field(user, 'avatar')
+    return true
+}
+
+export function endLoginAttempt(): void { publishRevision() }
+export function beginLogin(): number { publishRevision(true); epoch++; return epoch }
+export function newLogin(): void { epoch++; clearRevokePending(); uni.removeStorageSync(SIGNED_OUT); publishRevision() }
 export function clearAuthUser(): void {
-	uni.removeStorageSync(AUTH_TOKEN_KEY)
-	uni.removeStorageSync(AUTH_ACCOUNT_KEY)
-	uni.removeStorageSync(AUTH_NAME_KEY)
-	uni.removeStorageSync(AUTH_AVATAR_KEY)
+    epoch++
+    loaded = true
+    runtimeSecret = ''
+    userAccount = ''
+    userName = ''
+    userAvatar = ''
+    // 即使离线退出，也禁止下一次启动被遗留的服务端 Cookie 静默登录。
+    uni.setStorageSync(SIGNED_OUT, 'yes')
+    // 先写退出标记再发送通知，避免另一标签页提前读取尚未撤销的 Cookie。
+    publishRevision()
+    clearLegacyStorage()
+    // #ifdef APP-ANDROID || APP-IOS
+    saveSecret('')
+    // #endif
 }
-
-export function requireLogin(): boolean {
-	if (isLoggedIn()) { return true }
-	uni.reLaunch({ url: ROUTE_LOGIN })
-	return false
-}
-
