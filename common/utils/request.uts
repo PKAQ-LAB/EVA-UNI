@@ -1,63 +1,312 @@
-import { API_BASE_URL, API_PATH_LOGIN, API_SUCCESS_CODE, API_TENANT_ENABLED, API_TENANT_ID, API_UNAUTHORIZED_CODE, REQUEST_TIMEOUT } from '@/common/config/request-config.uts'
-import { ROUTE_LOGIN } from '@/common/config/route-config.uts'
+import { ACCESS_KEY, RENEW_KEY, RENEW_PATH } from './auth-session.uts'
+import { loginPasswordDigest } from './login-digest.uts'
+import { API_BASE_URL, REQUEST_TIMEOUT, API_PATH_WEB_LOGIN, API_PATH_NATIVE_LOGIN, API_PATH_SESSION, API_PATH_LOGOUT, API_TENANT_CODE } from '@/common/config/request-config.uts'
+import { ROUTE_HOME, ROUTE_LOGIN } from '@/common/config/route-config.uts'
 import { translate } from '@/common/i18n/index.uts'
-import { clearAuthUser, getAuthToken } from '@/common/utils/auth.uts'
+import { field, authGeneration, credential, signedOut, beginLogin, newLogin, getAuthAccount, rememberUser, storeCredential, clearAuthUser, markRevokePending, clearRevokePending, revokePending, needsBootstrap, observeOtherTab, identityChanging, endLoginAttempt } from './auth.uts'
 
 export type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
 export type RequestOptions = { url: string; method: RequestMethod; data: UTSJSONObject | null }
-export type ApiResult = { success: boolean; message: string; data: any | null }
-
-let redirectingToLogin: boolean = false
-
-function logRequest(method: RequestMethod, url: string, status: string): void {
-	if (process.env.NODE_ENV != 'development') { return }
-	console.log('[API] ' + method + ' ' + url + ' | ' + status)
+export type ApiResult = { success: boolean; message: string; code: string; status: number; data: any | null; rejected: boolean; recovered: boolean }
+function failure(key: string): ApiResult {
+    return { success: false, code: '', message: translate(key), status: 0, data: null, rejected: false, recovered: false }
 }
 
-function redirectToLogin(): void {
-	if (redirectingToLogin) { return }
-	redirectingToLogin = true
-	clearAuthUser()
-	uni.reLaunch({ url: ROUTE_LOGIN, complete: () => { setTimeout(() => { redirectingToLogin = false }, 1000) } })
+function raw(options: RequestOptions, secret: string): Promise<ApiResult> {
+    // #ifndef WEB
+    if (API_BASE_URL.length == 0) { return Promise.resolve(failure('common.apiNotConfigured')) }
+    // #endif
+    if (!options.url.startsWith('/api/') || options.url.includes('\\')) { return Promise.resolve(failure('common.requestFailed')) }
+    const appVersion = uni.getAppBaseInfo().appVersion
+    const header: UTSJSONObject = { 'Content-Type': 'application/json', 'X-EVA-Request': '1', 'device': 'MOBILE' }
+    if (appVersion != null && appVersion.length > 0) { header['version'] = appVersion }
+    // #ifndef WEB
+    if (secret.length > 0) { header['Authorization'] = 'Bearer ' + secret }
+    // #endif
+    return new Promise<ApiResult>((resolve) => {
+        uni.request({
+            url: API_BASE_URL + options.url, method: options.method, data: options.data,
+            header: header, timeout: REQUEST_TIMEOUT,
+            // #ifdef WEB
+            withCredentials: true,
+            // #endif
+            success: (response) => {
+                const status = response.statusCode
+                const result = failure('common.requestFailed')
+                result.status = status
+                if (response.data != null && typeof response.data == 'object') {
+                    const body = response.data as UTSJSONObject
+                    result.success = status >= 200 && status < 300 && body.getBoolean('success') == true
+                    result.code = field(body, 'code')
+                    result.data = body['data']
+                    const message = field(body, 'message')
+                    if (message.length > 0) { result.message = message }
+                }
+                const headers = response.header
+                for (const key of UTSJSONObject.keys(headers)) {
+                    if (key.toLowerCase() == 'x-eva-auth-rejected') {
+                        result.rejected = field(headers, key) == '1'
+                        break
+                    }
+                }
+                resolve(result)
+            },
+            fail: () => { resolve(failure('common.networkError')) }
+        })
+    })
 }
 
-export function request(options: RequestOptions): Promise<ApiResult> {
-	if (API_BASE_URL.length == 0) {
-		return Promise.resolve({ success: false, message: translate('common.apiNotConfigured'), data: null } as ApiResult)
-	}
-	return new Promise<ApiResult>((resolve) => {
-		const token = getAuthToken()
-		const header = { 'Content-Type': 'application/json', 'Authorization': token.length > 0 ? 'Bearer ' + token : '' } as UTSJSONObject
-		if (API_TENANT_ENABLED && API_TENANT_ID.length > 0) { header['tenant-id'] = API_TENANT_ID }
-		uni.request({
-			url: API_BASE_URL + options.url,
-			method: options.method,
-			data: options.data == null ? {} : options.data,
-			header: header,
-			timeout: REQUEST_TIMEOUT,
-			success: (response) => {
-				logRequest(options.method, options.url, 'HTTP ' + response.statusCode.toString())
-				if (response.statusCode < 200 || response.statusCode >= 300 || response.data == null) {
-					resolve({ success: false, message: translate('common.requestFailed'), data: null })
-					return
-				}
-				const body = response.data as UTSJSONObject
-				const codeValue = body['code']
-				const code = codeValue == null ? -1 : codeValue as number
-				const messageValue = body['msg']
-				const message = messageValue == null ? '' : messageValue.toString()
-				if (code != API_SUCCESS_CODE) {
-					if (code == API_UNAUTHORIZED_CODE && options.url != API_PATH_LOGIN) { redirectToLogin() }
-					resolve({ success: false, message: message.length > 0 ? message : translate('common.requestFailed'), data: null })
-					return
-				}
-				resolve({ success: true, message: message.length > 0 ? message : translate('common.requestSuccess'), data: body['data'] })
-			},
-			fail: () => {
-				logRequest(options.method, options.url, 'FAILED')
-				resolve({ success: false, message: translate('common.networkError'), data: null })
-			}
-		})
-	})
+function denied(r: ApiResult, authEndpoint: boolean): boolean {
+    if (r.status == 409 || r.status >= 500) { return false }
+    if (r.status == 401) { return true }
+    if (!authEndpoint && !r.rejected) { return false }
+    return r.code == '0x000-00005' || r.code == '0x000-00003' ||
+        r.code == '0x000-00011' || r.code == '0x000-00012' || r.code == '0x000-00023'
 }
 
+let pending: Promise<ApiResult> | null = null
+let pendingEpoch: number = -1
+let rotateAt: number = 0
+let version: number = -1
+let observedEpoch: number = -1
+
+function numeric(data: UTSJSONObject, key: string): number {
+    const value = data[key]
+    if (value == null) { return -1 }
+    const parsed = parseFloat(value.toString())
+    return isNaN(parsed) ? -1 : parsed
+}
+function observe(data: UTSJSONObject): void {
+    const currentEpoch = authGeneration()
+    if (observedEpoch != currentEpoch) {
+        observedEpoch = currentEpoch
+        version = -1
+        rotateAt = 0
+    }
+    const generation = numeric(data, 'generation')
+    if (generation >= version) {
+        version = generation
+        const next = numeric(data, 'rotateAt')
+        if (next > 0) { rotateAt = next }
+    }
+}
+
+// Spring Session 轮换会使原 ID 立即失效；锁定、禁权等明确拒绝不能触发业务重放。
+function staleSession(result: ApiResult): boolean {
+    return result.status == 401 && (result.code.length == 0 || result.code == '0x000-00005')
+}
+
+async function checkCurrentSession(epoch: number): Promise<ApiResult> {
+    // 浏览器允许另一个标签页的 Set-Cookie 到达，只回读一次；原生仅验证本机已有的后继。
+    // #ifdef WEB
+    await new Promise<void>((resolve) => { setTimeout(() => { resolve() }, 150) })
+    // #endif
+    if (authGeneration() != epoch) { return failure('common.requestFailed') }
+    const checked = credential(ACCESS_KEY)
+    const state = await raw({ url: API_PATH_SESSION, method: 'GET', data: null }, checked)
+    if (authGeneration() != epoch) { return failure('common.requestFailed') }
+    if (checked != credential(ACCESS_KEY)) { return failure('login.retryOperation') }
+    if (denied(state, true)) {
+        clearAuthUser()
+        return state
+    }
+    if (state.success) {
+        if (state.data == null) { return failure('login.invalidCredential') }
+        const data = state.data as UTSJSONObject
+        const user = data['user_info'] as UTSJSONObject | null
+        if (user == null || field(user, 'account').length == 0) { return failure('login.invalidCredential') }
+        if (getAuthAccount().length > 0 && getAuthAccount() != field(user, 'account')) { return failure('login.retryOperation') }
+        observe(data)
+        state.recovered = true
+    }
+    return state
+}
+
+async function renew(epoch: number): Promise<ApiResult> {
+    const sent = credential(RENEW_KEY)
+    // #ifndef WEB
+    if (sent.length == 0) { clearAuthUser(); return failure('login.invalidCredential') }
+    // #endif
+    const result = await raw({ url: RENEW_PATH, method: 'POST', data: null }, sent)
+    if (authGeneration() != epoch || signedOut()) { return failure('common.requestFailed') }
+    if (staleSession(result)) { return await checkCurrentSession(epoch) }
+    if (result.success) {
+        if (result.data != null) {
+            const data = result.data as UTSJSONObject
+            const generation = numeric(data, 'generation')
+            if (generation >= version && field(data, ACCESS_KEY).length > 0 && !storeCredential(data)) {
+                clearAuthUser()
+                return failure('login.invalidCredential')
+            }
+            observe(data)
+        }
+    } else if (denied(result, true)) { clearAuthUser() }
+    return result
+}
+
+async function renewOnce(): Promise<ApiResult> {
+    const epoch = authGeneration()
+    const existing = pending
+    if (existing != null && pendingEpoch == epoch) { return await existing }
+    const work = renew(epoch)
+    pendingEpoch = epoch
+    pending = work
+    try { return await work } finally {
+        if (pendingEpoch == epoch) { pending = null }
+    }
+}
+
+export async function request(options: RequestOptions): Promise<ApiResult> {
+    if (signedOut()) { return failure('login.invalidCredential') }
+    if (identityChanging()) { return failure('login.retryOperation') }
+    const epoch = authGeneration()
+    if (options.url != API_PATH_SESSION && needsBootstrap()) {
+        openLogin()
+        return failure('login.retryOperation')
+    }
+    if (options.url != API_PATH_SESSION && rotateAt > 0 && rotateAt <= Date.now()) {
+        const update = await renewOnce()
+        if (!update.success) { return update }
+        // #ifdef WEB
+        if (update.recovered) { return failure('login.retryOperation') }
+        // #endif
+        if (update.recovered && options.method != 'GET') { return failure('login.retryOperation') }
+    }
+    if (authGeneration() != epoch) { return failure('common.requestFailed') }
+    const sent = credential(ACCESS_KEY)
+    let result = await raw(options, sent)
+    if (authGeneration() != epoch) { return failure('common.requestFailed') }
+    if (staleSession(result)) {
+        // 已发出的请求可能与同一设备的轮换并行，等新凭据落地再复核。
+        const rotating = pending
+        if (rotating != null && pendingEpoch == epoch) { await rotating }
+        if (authGeneration() != epoch || signedOut()) { return failure('login.retryOperation') }
+        const restored = await checkCurrentSession(epoch)
+        if (!restored.success) { return restored }
+        if (authGeneration() != epoch || signedOut()) { return failure('login.retryOperation') }
+        if (options.url == API_PATH_SESSION) { return restored }
+        if (options.method != 'GET') { return failure('login.retryOperation') }
+        // 浏览器不能读取 HttpOnly Cookie，也无法从回执证明租户相同。
+        // #ifdef WEB
+        return failure('login.retryOperation')
+        // #endif
+        // #ifndef WEB
+        const current = credential(ACCESS_KEY)
+        if (current.length == 0 || getAuthAccount().length == 0) { return failure('login.retryOperation') }
+        result = await raw(options, current)
+        if (authGeneration() != epoch) { return failure('common.requestFailed') }
+        return result
+        // #endif
+    }
+    if (denied(result, options.url == API_PATH_SESSION)) { clearAuthUser() }
+    return result
+}
+
+// 已过期的旧凭据也算完成；竞争和服务端暂时不可用必须保留待撤销状态。
+function logoutConfirmed(result: ApiResult): boolean {
+    if (result.status == 409 || result.status == 403 || result.status >= 500 || result.status == 0) { return false }
+    return result.success || result.status == 401 || result.code == '0x000-00005'
+}
+
+async function confirmLogout(result: ApiResult, epoch: number, secret: string): Promise<boolean> {
+    if (authGeneration() != epoch) { return false }
+    if (!staleSession(result)) { return logoutConfirmed(result) }
+    // 退出本身也可能携带已轮换的 ID。当前凭据仍有效或服务不可用时保留待确认状态。
+    const state = await raw({ url: API_PATH_SESSION, method: 'GET', data: null }, secret)
+    return authGeneration() == epoch && staleSession(state)
+}
+
+export async function login(account: string, password: string): Promise<ApiResult> {
+    if (identityChanging()) { return failure('login.retryOperation') }
+    let path = API_PATH_NATIVE_LOGIN
+    // #ifdef WEB
+    path = API_PATH_WEB_LOGIN
+    if (revokePending()) {
+        const epoch = authGeneration()
+        const revoke = await raw({ url: API_PATH_LOGOUT, method: 'POST', data: null }, '')
+        if (authGeneration() != epoch) { return failure('common.requestFailed') }
+        const confirmed = await confirmLogout(revoke, epoch, '')
+        if (!confirmed) { return failure('profile.logoutUnconfirmed') }
+        clearRevokePending()
+        if (authGeneration() != epoch) { return failure('common.requestFailed') }
+    }
+    // #endif
+    const body: UTSJSONObject = { account: account, password: loginPasswordDigest(password) }
+    if (API_TENANT_CODE.length > 0) { body['tenantCode'] = API_TENANT_CODE }
+    const epoch = beginLogin()
+    const result = await raw({ url: path, method: 'POST', data: body }, '')
+    if (authGeneration() != epoch) { return failure('common.requestFailed') }
+    if (!result.success) { endLoginAttempt(); return result }
+    if (result.success) {
+        if (result.data == null) { clearAuthUser(); return failure('login.invalidCredential') }
+        const data = result.data as UTSJSONObject
+        if (!rememberUser(data) || !storeCredential(data)) {
+            clearAuthUser()
+            return failure('login.invalidCredential')
+        }
+        newLogin()
+        observe(data)
+    }
+    return result
+}
+
+export async function restoreSession(): Promise<ApiResult> {
+    // #ifndef WEB
+    if (credential(ACCESS_KEY).length == 0) {
+        if (!signedOut()) { clearAuthUser() }
+        return failure('login.invalidCredential')
+    }
+    // #endif
+    const epoch = authGeneration()
+    const result = await request({ url: API_PATH_SESSION, method: 'GET', data: null })
+    if (authGeneration() != epoch || !result.success) { return result }
+    if (result.data == null || !rememberUser(result.data as UTSJSONObject)) { return failure('login.invalidCredential') }
+    observe(result.data as UTSJSONObject)
+    if (rotateAt > 0 && rotateAt <= Date.now()) {
+        const renewed = await renewOnce()
+        if (!renewed.success) { return renewed }
+    }
+    return result
+}
+
+export function openLogin(): void { uni.reLaunch({ url: ROUTE_LOGIN }) }
+
+export function listenForIdentityChange(): void {
+    // #ifdef WEB
+    observeOtherTab()
+    window.addEventListener('storage', () => {
+        if (!observeOtherTab()) { return }
+        if (signedOut() || identityChanging()) { openLogin(); return }
+        // 同一路由重新打开不保证触发 onShow，收到已完成的切换后直接确认新身份。
+        const epoch = authGeneration()
+        restoreSession().then((result) => {
+            if (authGeneration() != epoch) { return }
+            if (result.success && !signedOut()) { uni.reLaunch({ url: ROUTE_HOME }) }
+            else { openLogin() }
+        })
+    })
+    // #endif
+}
+
+export async function logout(): Promise<ApiResult> {
+    if (needsBootstrap()) { openLogin(); return failure('login.retryOperation') }
+    const before = authGeneration()
+    const rotating = pending
+    if (rotating != null && pendingEpoch == before) {
+        await rotating
+        if (authGeneration() != before || signedOut()) { return failure('login.retryOperation') }
+    }
+    return await revokeCurrentDevice()
+}
+
+async function revokeCurrentDevice(): Promise<ApiResult> {
+    const secret = credential(RENEW_KEY)
+    // 先阻止在途读/换发响应重新建立本地状态。
+    markRevokePending()
+    const revocation = raw({ url: API_PATH_LOGOUT, method: 'POST', data: null }, secret)
+    clearAuthUser()
+    const epoch = authGeneration()
+    const result = await revocation
+    if (await confirmLogout(result, epoch, secret)) { clearRevokePending(); result.success = true }
+    return result
+}

@@ -1,5 +1,9 @@
 export const ZH_CN_MESSAGES: UTSJSONObject = {
 	'app.name': 'Eva',
+	'common.loading': '加载中...',
+	'common.retry': '重试',
+	'profile.nativeLogoutUnconfirmed': '本机凭据已清除，无法再次撤销旧会话。可通过其他已登录设备或管理员撤销。',
+	'profile.logoutUnconfirmed': '已在本机退出，服务端撤销尚未确认',
 	'common.requestSuccess': '请求成功',
 	'common.requestFailed': '请求失败',
 	'common.networkError': '网络异常',
@@ -13,6 +17,7 @@ export const ZH_CN_MESSAGES: UTSJSONObject = {
 	'login.submit': '登录',
 	'login.accountRequired': '请输入账号',
 	'login.passwordRequired': '请输入密码',
+	'login.retryOperation': '会话已更新，请重新操作',
 	'login.invalidCredential': '登录凭据无效',
 	'home.tab': '首页',
 	'home.welcome': 'Welcome',
@@ -23,4 +28,3 @@ export const ZH_CN_MESSAGES: UTSJSONObject = {
 	'profile.account': '账号',
 	'profile.logout': '退出登录'
 }
-

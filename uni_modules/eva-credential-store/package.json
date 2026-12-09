@@ -1,0 +1,16 @@
+{
+  "id": "eva-credential-store",
+  "displayName": "EVA credential store",
+  "description": "Device-local credential protection for EVA",
+  "version": "1.0.0",
+  "engines": {
+    "HBuilderX": "^5.03"
+  },
+  "dcloudext": {
+    "type": "uts"
+  },
+  "uni_modules": {
+    "dependencies": [],
+    "encrypt": []
+  }
+}

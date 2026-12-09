@@ -1,7 +1,11 @@
 <template>
 	<view class="page-shell">
 		<scroll-view class="page">
-			<view class="welcome-card">
+			<view v-if="!ready" class="welcome-status">
+				<text>{{ status }}</text>
+				<rice-button v-if="failed" :text="retryLabel" @click="load"></rice-button>
+			</view>
+			<view v-else class="welcome-card">
 				<text class="welcome-title">{{ welcomeText }}</text>
 				<text class="welcome-description">{{ descriptionText }}</text>
 			</view>
@@ -12,14 +16,32 @@
 
 <script setup>
 	import { localeVersion, translate } from '@/common/i18n/index.uts'
-	import { requireLogin } from '@/common/utils/auth.uts'
+	import { signedOut } from '@/common/utils/auth.uts'
+	import { restoreSession, openLogin } from '@/common/utils/request.uts'
 
 	const welcomeText = computed<string>(() => { localeVersion.value; return translate('home.welcome') })
 	const descriptionText = computed<string>(() => { localeVersion.value; return translate('home.description') })
-	onShow(() => { requireLogin() })
+	const ready = ref(false)
+	const failed = ref(false)
+	const status = ref('')
+	const retryLabel = computed<string>(() => { localeVersion.value; return translate('common.retry') })
+
+	function load(): void {
+		ready.value = false
+		failed.value = false
+		status.value = translate('common.loading')
+		if (signedOut()) { openLogin(); return }
+		restoreSession().then((result) => {
+			if (signedOut()) { openLogin(); return }
+			if (!result.success) { failed.value = true; status.value = result.message; return }
+			ready.value = true
+		})
+	}
+	onShow(load)
 </script>
 
 <style>
+	.welcome-status { margin: 24px 16px; padding: 18px; }
 	.page-shell { flex: 1; position: relative; background-color: #f5f7fa; }
 	.page { flex: 1; padding-bottom: 68px; }
 	.welcome-card { margin: 24px 16px; min-height: 220px; padding: 28px 22px; border-radius: 18px; background-color: #ffffff; justify-content: center; box-shadow: 0 8px 24px rgba(16, 24, 40, 0.06); }

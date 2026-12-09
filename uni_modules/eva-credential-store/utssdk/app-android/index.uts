@@ -1,0 +1,5 @@
+import { EvaCredentialVault } from 'uts.eva.auth'
+import { LoadSecret, SaveSecret } from '../interface.uts'
+
+export const loadSecret: LoadSecret = (): string => EvaCredentialVault.read()
+export const saveSecret: SaveSecret = (secret: string): boolean => EvaCredentialVault.write(secret)

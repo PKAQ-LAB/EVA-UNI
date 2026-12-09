@@ -1,0 +1,2 @@
+export type LoadSecret = () => string
+export type SaveSecret = (secret: string) => boolean

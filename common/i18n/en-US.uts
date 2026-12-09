@@ -1,5 +1,9 @@
 export const EN_US_MESSAGES: UTSJSONObject = {
 	'app.name': 'Eva',
+	'common.loading': 'Loading...',
+	'common.retry': 'Retry',
+	'profile.nativeLogoutUnconfirmed': 'Device credentials were cleared. Revoke the previous session from another signed-in device or through your administrator.',
+	'profile.logoutUnconfirmed': 'Signed out locally. Server revocation is unconfirmed.',
 	'common.requestSuccess': 'Request successful',
 	'common.requestFailed': 'Request failed',
 	'common.networkError': 'Network error',
@@ -13,6 +17,7 @@ export const EN_US_MESSAGES: UTSJSONObject = {
 	'login.submit': 'Sign in',
 	'login.accountRequired': 'Enter your account',
 	'login.passwordRequired': 'Enter your password',
+	'login.retryOperation': 'The session changed. Try the operation again.',
 	'login.invalidCredential': 'Invalid login credentials',
 	'home.tab': 'Home',
 	'home.welcome': 'Welcome',
@@ -23,4 +28,3 @@ export const EN_US_MESSAGES: UTSJSONObject = {
 	'profile.account': 'Account',
 	'profile.logout': 'Sign out'
 }
-
