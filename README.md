@@ -22,40 +22,40 @@
 
 底部导航由 `components/app-tabbar/app-tabbar.uvue` 提供，只包含首页和我的。
 
-## 配置 API
+## 认证方式
 
-所有请求配置位于：
+本分支固定使用 JWT，服务端启用 eva-web-auth-jwt。HBuilderX 和命令行编译同一套代码，切换分支后需重新登录。
 
-`common/config/request-config.uts`
+命令行构建使用系统临时目录，仅复制 uni-app x 入口和源码，避免混入并存的 Vue 2 入口。输出的 EVA_H5_BUILD 是本次产物目录。
 
-接入项目时需要配置：
+```powershell
+$env:UNI_HBUILDERX_PLUGINS = 'D:\Devapp\HBuilderX\plugins'
+node scripts/build-auth.cjs
+```
 
-- `API_BASE_URL`：目标环境的 API 基础地址
-- `REQUEST_TIMEOUT`：请求超时时间
-- `API_TENANT_ENABLED`：是否发送租户请求头
-- `API_TENANT_ID`：目标租户编号；未启用时保持空字符串
-- `API_SUCCESS_CODE`：后台业务成功码
-- `API_UNAUTHORIZED_CODE`：后台未授权业务码
+## 配置 API 与会话
 
-新增接口路径时，在该文件中添加以 `API_PATH_` 开头的常量。页面和组件不得直接写完整 URL 或接口路径。
+在 `common/config/request-config.uts` 设置 `API_BASE_URL`（服务端源，不含 `/api`）、`REQUEST_TIMEOUT` 及可选的 `API_TENANT_CODE`。Web 留空时走同源，App 和小程序需填写可信 HTTPS 服务端。跨域的 H5 服务端需明确允许前端源、凭据和 `X-EVA-Request`、`device`、`version` 请求头，并向浏览器暴露 `X-EVA-Auth-Rejected` 响应头。
 
-## 统一请求
+| 环境 | 登录 | 会话保存与发送 |
+| --- | --- | --- |
+| H5 | `POST /api/auth/login` | HttpOnly Cookie，由浏览器发送；页面 JavaScript 仅保存资料 |
+| Android / iOS | `POST /api/auth/native/login` | Android Keystore 加密保存，iOS Keychain 本机解锁可用；请求通过 Bearer 发送 |
+| 小程序 | `POST /api/auth/native/login` | 仅保存在运行时内存；进程关闭后重新登录 |
 
-后台请求统一使用：
+密码输入按 UTF-8 取一次小写 MD5 十六进制摘要，保持与 EVA 注册和 PC 登录一致。登录参数为 `account`、`password` 和可选的 `tenantCode`。登录与 `GET /api/auth/session` 返回 `data.user_info`。`common/utils/request.uts` 统一处理登录、当前会话、业务请求和退出，按 EVA 的布尔 `success` 判断业务结果。
 
-`common/utils/request.uts`
+### JWT
 
-请求工具支持 GET、POST、PUT、DELETE 和 JSON 请求，并负责：
+原生普通请求使用 AT。仅当接口返回 HTTP 200 或 401、业务码 0x000-00005 且 X-EVA-Auth-Rejected 为 1 时，才以 RT 调用 POST /api/auth/getAlpha，同一登录代的并发调用共享一次换发。原生将 access_token 和 refresh_token 作为一条记录替换，退出优先使用 RT。H5 仅由浏览器收发 HttpOnly Cookie；前端不解析、不持久化 JWT。小程序不写明文存储，进程退出后需重新登录。
 
-- 自动携带真实登录 Token
-- 可选租户请求头
-- HTTP 状态判断
-- 业务状态码判断
-- 未授权时清除登录态并返回登录页
-- 网络错误和通用失败文案
-- 开发环境脱敏日志
+刷新后回读会话。409 仅复核一次，H5 不清除其他标签页可能已获得的新 Cookie；原生如确认现有凭据失效，返回登录页。网络错误、服务暂不可用、资源拒绝均不视为身份失效。权限版本撤销、账号锁定等明确终止信号不续签。仅原生同一身份下的 GET 可以重试一次，写请求由用户重新提交。
 
-默认登录响应应在 `data.accessToken` 或 `data.token` 返回 Token。当前用户接口可返回 `name`、`nickname` 和 `avatar`。如果目标后台结构不同，应只在登录适配层调整字段解析。
+### 退出和多标签页
+
+H5 标签页以非秘密变更序号同步身份。登录和退出会使其他标签页的旧表单与在途响应失效，并重新读取会话。
+
+显式退出使用当前凭据调用 `POST /api/auth/logout`，同时清理本机登录状态。网络中断时显示撤销尚未确认。H5 下次手动登录前会先确认上次退出结果。JWT 模式下，若同一身份连续两次退出都明确拒绝旧 Cookie，且每次回读会话都明确提示凭据失效，可以手动重新登录；在新登录成功前保留撤销待确认标记，禁止静默恢复。原生不会把 RT 用于 GET 会话复核。接口权限不足或服务暂时不可用时保留当前身份。用户语言设置独立保存。
 
 ## 国际化
 
@@ -81,19 +81,8 @@
 2. 在 `pages.json` 注册页面。
 3. 在 `common/config/route-config.uts` 添加路由常量。
 4. 若需要底部导航，在 `components/app-tabbar/app-tabbar.uvue` 中增加入口。
-5. 需要登录保护的页面在 `onShow` 中调用 `requireLogin()`。
+5. 需要登录保护的页面在 `onShow` 中调用 `restoreSession()`，加载期间先渲染页面外壳。
 6. 需要滚动时使用 `scroll-view` 等 uni-app x 支持的容器。
-
-## 登录态
-
-登录信息统一由 `common/utils/auth.uts` 管理，包括 Token、账号、姓名和头像。
-
-- 登录成功后使用 `saveAuthUser` 保存必要信息。
-- 用户资料更新使用 `updateAuthProfile`。
-- 受保护页面使用 `requireLogin`。
-- 后台业务未授权时，请求工具自动清理登录态。
-- 退出登录无论后台接口是否成功，都会清理本地用户信息并重新进入登录页。
-- 语言设置不属于登录信息，退出时不会删除。
 
 ## 运行
 
@@ -110,7 +99,7 @@ cli project open --path C:\home\workspace\jingmin\eva-uni
 cli launch web --project eva-uni
 ```
 
-实际运行和打包前，应先填写目标项目的 API 地址，并按目标后台响应结构调整登录字段解析。
+运行协议回归测试使用 Node.js 24 或更新版本，执行 `node --test tests/auth-contract.test.cjs`。完成 H5 正式构建后，将环境变量 EVA_H5_BUILD 指向本次产物目录。在装有 Python Playwright 和 Edge 的环境执行 `python tests/h5_session_smoke.py`，可用本地模拟 API 检验登录、HttpOnly Cookie 恢复和退出。跨站部署和原生凭据保存需在实际目标环境验收。
 
 ## 开发约定
 
@@ -125,4 +114,3 @@ cli launch web --project eva-uni
 - 使用 UTS 强类型写法。
 - 页面行为必须通过 HBuilderX 实际运行验证。
 - Git 提交信息使用汉字。
-
