@@ -1,6 +1,7 @@
 import { ACCESS_KEY, RENEW_KEY, RENEW_PATH } from './auth-session.uts'
 import { loginPasswordDigest } from './login-digest.uts'
 import { API_BASE_URL, REQUEST_TIMEOUT, API_PATH_WEB_LOGIN, API_PATH_NATIVE_LOGIN, API_PATH_SESSION, API_PATH_LOGOUT, API_TENANT_CODE } from '@/common/config/request-config.uts'
+import { SUCCESS_CODES, LOGIN_EXPIRED_CODES, IDENTITY_REJECTED_CODES } from '@/common/config/request-config.uts'
 import { ROUTE_HOME, ROUTE_LOGIN } from '@/common/config/route-config.uts'
 import { translate } from '@/common/i18n/index.uts'
 import { field, authGeneration, credential, signedOut, beginLogin, newLogin, getAuthAccount, rememberUser, storeCredential, clearAuthUser, markRevokePending, clearRevokePending, revokePending, needsBootstrap, observeOtherTab, identityChanging, endLoginAttempt } from './auth.uts'
@@ -88,8 +89,11 @@ function raw(options: RequestOptions, secret: string): Promise<ApiResult> {
                 // 仅将结构化响应解析为 EVA 业务结果。
                 if (response.data != null && typeof response.data == 'object') {
                     const body = response.data as UTSJSONObject
-                    result.success = status >= 200 && status < 300 && body.getBoolean('success') == true
                     result.code = field(body, 'code')
+                    // 明确失败时不允许由业务码反转结果，缺少标志时仅信任已知成功码。
+                    const accepted = UTSJSONObject.keys(body).includes('success')
+                        ? body.getBoolean('success') == true : SUCCESS_CODES.includes(result.code)
+                    result.success = status >= 200 && status < 300 && accepted
                     result.data = body['data']
                     const message = field(body, 'message')
 
@@ -120,14 +124,13 @@ function raw(options: RequestOptions, secret: string): Promise<ApiResult> {
  * 区分认证失败、业务权限不足和服务暂不可用。
  */
 function denied(r: ApiResult, authEndpoint: boolean): boolean {
-    // 服务异常或刷新竞争本身不能证明身份失效。
-    if (r.status == 409 || r.status >= 500) { return false }
+    // 资源拒绝、服务异常或刷新竞争本身不能证明身份失效。
+    if (r.status == 403 || r.status == 409 || r.status >= 500) { return false }
     // 服务端已拒绝当前会话，交由上层判定是否需要复核。
     if (r.status == 401) { return true }
     // 普通业务失败不能直接撤销登录状态。
     if (!authEndpoint && !r.rejected) { return false }
-    return r.code == '0x000-00005' || r.code == '0x000-00003' ||
-        r.code == '0x000-00011' || r.code == '0x000-00012' || r.code == '0x000-00023'
+    return LOGIN_EXPIRED_CODES.includes(r.code) || IDENTITY_REJECTED_CODES.includes(r.code)
 }
 
 let pending: Promise<ApiResult> | null = null
@@ -184,7 +187,7 @@ function observe(data: UTSJSONObject): void {
  * 仅在服务端返回对应拒绝信号时进入只读复核。
  */
 function staleSession(result: ApiResult): boolean {
-    return result.status == 401 && (result.code.length == 0 || result.code == '0x000-00005')
+    return result.status == 401 && (result.code.length == 0 || LOGIN_EXPIRED_CODES.includes(result.code))
 }
 
 /**
@@ -375,7 +378,7 @@ export async function request(options: RequestOptions): Promise<ApiResult> {
 function logoutConfirmed(result: ApiResult): boolean {
     // 无法确认服务端已处理退出时保留待撤销标记。
     if (result.status == 409 || result.status == 403 || result.status >= 500 || result.status == 0) { return false }
-    return result.success || result.status == 401 || result.code == '0x000-00005'
+    return result.success || result.status == 401 || LOGIN_EXPIRED_CODES.includes(result.code)
 }
 
 /**

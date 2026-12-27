@@ -8,6 +8,22 @@ export const REQUEST_TIMEOUT: number = 15000
 // 可选租户编码，空值不随登录请求提交。
 export const API_TENANT_CODE: string = ''
 
+// 新旧普通操作、登录和退出成功码，仅在服务端省略 success 字段时使用。
+export const SUCCESS_CODES: string[] = [
+    '0000', '0001', '0003', '0005',
+    '0x00100-00001', '0x00100-00002', '0x00100-00003', '0x00100-00004', '0x00100-00005',
+    '0x00203-00001', '0x00203-00002', '0x00203-00003'
+]
+
+// 仅登录过期允许用当前凭据复核，不含锁定或强制下线。
+export const LOGIN_EXPIRED_CODES: string[] = ['0x000-00005', '0x00200-00005']
+
+// 其他身份拒绝包括锁定、被替换、租户授权失效和权限版本变更。
+export const IDENTITY_REJECTED_CODES: string[] = [
+    '0x000-00003', '0x000-00011', '0x000-00012', '0x000-00023',
+    '0x00200-00003', '0x00200-00009', '0x00200-00010', '0x00200-00011'
+]
+
 // 浏览器登录并由服务端签发 HttpOnly Cookie。
 export const API_PATH_WEB_LOGIN: string = '/api/auth/login'
 

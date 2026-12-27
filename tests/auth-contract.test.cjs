@@ -94,6 +94,47 @@ for (const platform of ['WEB', 'APP-ANDROID', 'APP-IOS', 'MP-WEIXIN']) {
     assert.equal(h.calls.length, 3)
   })
 }
+test('新旧成功码只在没有 success 时生效，明确拒绝和未知码不通过', async () => {
+  const h = client('WEB')
+  await h.signIn()
+
+  // 精确核对通用成功码和认证成功码，防止把提示码误判为成功。
+  for (const code of ['0000', '0001', '0003', '0005', '0x00100-00001', '0x00100-00002',
+    '0x00100-00003', '0x00100-00004', '0x00100-00005', '0x00203-00001', '0x00203-00002', '0x00203-00003']) {
+    h.reply({ code })
+    assert.equal((await h.api.request({ url:'/api/read', method:'GET', data:null })).success, true)
+    h.reply(fail(code))
+    assert.equal((await h.api.request({ url:'/api/read', method:'GET', data:null })).success, false)
+  }
+  h.reply({ code: '0x00203-00004' })
+  assert.equal((await h.api.request({ url:'/api/read', method:'GET', data:null })).success, false)
+})
+
+test('新码轮换后只读复核一次，禁止自动重放写入及把 403 误当作过期', async () => {
+  const h = client('APP-ANDROID')
+  await h.signIn()
+  h.reply(fail('0x00200-00005'), 401)
+  h.reply({ code:'0x00100-00001', data:user })
+  assert.equal((await h.api.request({ url:'/api/write', method:'POST', data:null })).success, false)
+  assert.deepEqual(h.calls.slice(1).map(c => new URL(c.url).pathname), ['/api/write', readPath])
+  h.reply(fail('0x00200-00005'), 403, { 'X-EVA-Auth-Rejected': '1' })
+  assert.equal((await h.api.restoreSession()).success, false)
+  assert.equal(h.api.signedOut(), false)
+  assert.equal(h.calls.length, 4)
+})
+
+test('新码明确锁定与强制下线直接结束身份，不触发会话复核', async () => {
+  // 认证拒绝与凭据轮换采用不同处理链。
+  for (const code of ['0x00200-00003', '0x00200-00009', '0x00200-00010', '0x00200-00011']) {
+    const h = client('WEB')
+    await h.signIn()
+    h.reply(fail(code))
+    assert.equal((await h.api.restoreSession()).success, false)
+    assert.equal(h.api.signedOut(), true)
+    assert.equal(h.calls.length, 2)
+  }
+})
+
 test('ordinary business denial or unavailable backend preserves session', async () => {
   const h = client('APP-ANDROID')
   await h.signIn()
